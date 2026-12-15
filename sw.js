@@ -1,14 +1,14 @@
 /**
  * 食单 PWA 离线缓存 Service Worker
- * 策略：同源静态资源采用「网络优先 + 离线缓存回退」，有网自动获取最新版，断网无缝离线打开
+ * 策略：同源静态资源采用「网络优先（强制 ETag 校验）+ 离线缓存回退」，有网秒拿新版，断网离线可用
  */
-const CACHE_NAME = "food-guide-pwa-v3";
+const CACHE_NAME = "food-guide-pwa-v4";
 
 const PRECACHE_ASSETS = [
   "./",
   "./index.html",
-  "./styles.css",
-  "./app.js",
+  "./styles.css?v=4",
+  "./app.js?v=4",
   "./manifest.json",
   "./icons/apple-touch-icon-180.png",
   "./icons/icon-192.png",
@@ -19,7 +19,15 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(PRECACHE_ASSETS))
+      .then((cache) =>
+        Promise.all(
+          PRECACHE_ASSETS.map((asset) =>
+            fetch(new Request(asset, { cache: "no-cache" }))
+              .then((resp) => (resp && resp.ok ? cache.put(asset, resp) : null))
+              .catch(() => null)
+          )
+        )
+      )
       .then(() => self.skipWaiting())
   );
 });
@@ -46,8 +54,11 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
+  // 强制向服务器做条件校验，避免 GitHub Pages 10 分钟 HTTP 缓存导致 iPhone PWA 迟迟不更新
+  const networkReq = new Request(req, { cache: "no-cache" });
+
   event.respondWith(
-    fetch(req)
+    fetch(networkReq)
       .then((networkResponse) => {
         if (networkResponse && networkResponse.status === 200) {
           const copy = networkResponse.clone();
@@ -56,7 +67,7 @@ self.addEventListener("fetch", (event) => {
         return networkResponse;
       })
       .catch(() =>
-        caches.match(req).then((cached) => {
+        caches.match(req, { ignoreSearch: true }).then((cached) => {
           if (cached) return cached;
           if (req.mode === "navigate") {
             return caches.match("./index.html");

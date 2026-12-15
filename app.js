@@ -475,6 +475,7 @@
     exportJsonBtn: document.getElementById("export-json-btn"),
     importJsonInput: document.getElementById("import-json-input"),
     copyShortcutUrlBtn: document.getElementById("copy-shortcut-url-btn"),
+    forceRefreshBtn: document.getElementById("force-refresh-btn"),
     restoreSamplesBtn: document.getElementById("restore-samples-btn"),
     clearSamplesModalBtn: document.getElementById("clear-samples-modal-btn"),
 
@@ -2346,6 +2347,22 @@
         }
       });
     }
+    if (dom.forceRefreshBtn) {
+      dom.forceRefreshBtn.addEventListener("click", async () => {
+        showToast("正在清理缓存并加载最新版…");
+        try {
+          if ("caches" in window) {
+            const keys = await caches.keys();
+            await Promise.all(keys.map((k) => caches.delete(k)));
+          }
+          if ("serviceWorker" in navigator) {
+            const regs = await navigator.serviceWorker.getRegistrations();
+            await Promise.all(regs.map((r) => r.update()));
+          }
+        } catch (_) {}
+        window.location.reload();
+      });
+    }
     dom.restoreSamplesBtn.addEventListener("click", restoreSampleItems);
     dom.clearSamplesModalBtn.addEventListener("click", clearSampleItems);
 
@@ -2368,10 +2385,27 @@
       window.location.hostname === "127.0.0.1";
 
     if (isSecureOrigin && "serviceWorker" in navigator) {
+      let hasReloadedForUpdate = false;
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (hasReloadedForUpdate) return;
+        hasReloadedForUpdate = true;
+        window.location.reload();
+      });
+
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./sw.js").catch((err) => {
-          console.warn("Service Worker 注册失败：", err);
-        });
+        navigator.serviceWorker
+          .register("./sw.js", { updateViaCache: "none" })
+          .then((reg) => {
+            // 每次从后台切回前台主动检查一次新版本
+            document.addEventListener("visibilitychange", () => {
+              if (!document.hidden && navigator.onLine) {
+                reg.update().catch(() => {});
+              }
+            });
+          })
+          .catch((err) => {
+            console.warn("Service Worker 注册失败：", err);
+          });
       });
     }
 

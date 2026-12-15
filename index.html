@@ -12,7 +12,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon-180.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=4" />
 </head>
 <body>
   <div class="app-shell">
@@ -448,6 +448,15 @@
           <button type="button" class="btn btn-subtle btn-sm" id="copy-shortcut-url-btn">复制入口链接</button>
         </div>
 
+        <!-- 检查应用更新（方便 iPhone 全屏 PWA 手动拉取新版） -->
+        <div class="backup-card">
+          <div class="backup-card-info">
+            <h4>应用版本更新</h4>
+            <p>当前版本：v1.4（实时共享 + 链接导入）。若界面未更新可一键强制刷新。</p>
+          </div>
+          <button type="button" class="btn btn-subtle btn-sm" id="force-refresh-btn">强制刷新</button>
+        </div>
+
         <!-- 示例数据操作 -->
         <div class="backup-card">
           <div class="backup-card-info">
@@ -468,6 +477,6 @@
 
   <!-- Supabase 官方客户端（用于秒级实时同步，不可用时自动回退原生 fetch） -->
   <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
-  <script defer src="app.js"></script>
+  <script defer src="app.js?v=4"></script>
 </body>
 </html>
