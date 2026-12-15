@@ -45,11 +45,18 @@
           </button>
         </nav>
 
-        <!-- 云端同步状态 + 数据管理入口 -->
+        <!-- 云端同步状态 + 链接导入 + 数据管理入口 -->
         <div class="header-actions">
           <button type="button" class="sync-pill is-syncing" id="sync-status-pill" title="点击立即同步云端共享食单" aria-label="云端同步状态">
             <span class="sync-dot" aria-hidden="true"></span>
             <span class="sync-label" id="sync-status-label">连接中</span>
+          </button>
+          <button type="button" class="icon-text-btn is-accent-outline" id="quick-import-btn" title="粘贴美团/小红书/高德/小黑盒链接一键导入" aria-label="链接导入">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+            </svg>
+            <span class="btn-label-desktop">链接导入</span>
           </button>
           <button type="button" class="icon-text-btn" id="open-backup-btn" aria-label="数据管理与备份">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -244,6 +251,26 @@
 
       <form id="food-form" class="sheet-body" novalidate>
         <input type="hidden" id="field-id" />
+        <input type="hidden" id="field-source-platform" />
+
+        <!-- 多平台链接/分享文案智能导入区 -->
+        <div class="import-box" id="editor-import-box">
+          <div class="import-box-head">
+            <span class="import-box-title">🔗 粘贴链接一键识别</span>
+            <span class="import-box-sub">支持美团 / 小红书 / 高德地图 / 小黑盒</span>
+          </div>
+          <textarea
+            id="import-raw-input"
+            rows="2"
+            maxlength="2000"
+            placeholder="粘贴 App 里复制的整段分享文案或链接，点下方按钮自动填充表单…"
+          ></textarea>
+          <div class="import-box-actions">
+            <button type="button" class="btn btn-subtle btn-sm" id="import-paste-btn">读取剪贴板</button>
+            <button type="button" class="btn btn-primary btn-sm" id="import-parse-btn">智能识别</button>
+          </div>
+          <p class="import-status is-hidden" id="import-parse-status" aria-live="polite"></p>
+        </div>
 
         <!-- 店名 -->
         <div class="form-group">
@@ -342,6 +369,17 @@
           ></textarea>
         </div>
 
+        <!-- 来源链接（选填） -->
+        <div class="form-group">
+          <label class="form-label" for="field-source-url">来源原帖 / 导航链接 <span class="label-note">选填，卡片可直接跳转</span></label>
+          <input
+            type="url"
+            id="field-source-url"
+            maxlength="1000"
+            placeholder="https://…（通过上方链接导入会自动填入）"
+          />
+        </div>
+
         <div class="sheet-footer">
           <button type="button" class="btn btn-secondary" id="editor-cancel-btn">取消</button>
           <button type="submit" class="btn btn-primary" id="editor-submit-btn">保存收藏</button>
@@ -399,6 +437,15 @@
               <span>全量覆盖</span>
             </label>
           </div>
+        </div>
+
+        <!-- iPhone 快捷指令分享入口提示 -->
+        <div class="backup-card">
+          <div class="backup-card-info">
+            <h4>iPhone「快捷指令」一键导入</h4>
+            <p>配合快捷指令打开 <code>?import=剪贴板</code>，可在小红书/美团/高德分享菜单直达导入。</p>
+          </div>
+          <button type="button" class="btn btn-subtle btn-sm" id="copy-shortcut-url-btn">复制入口链接</button>
         </div>
 
         <!-- 示例数据操作 -->

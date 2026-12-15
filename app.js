@@ -105,6 +105,48 @@
     return Array.from(new Set(tokens)).slice(0, 12);
   }
 
+  /** 安全清洗 HTTP/HTTPS 来源链接（杜绝非 HTTP 协议注入） */
+  function sanitizeHttpUrl(raw) {
+    const str = String(raw ?? "").trim().slice(0, 1000);
+    if (!str) return "";
+    try {
+      const parsed = new URL(str);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return parsed.toString();
+      }
+    } catch (_) {}
+    return "";
+  }
+
+  /** 根据链接或分享文案识别来源平台名称 */
+  function detectSourcePlatform(text, urlStr = "") {
+    const combined = `${urlStr} ${text}`.toLowerCase();
+    if (combined.includes("xiaohongshu.com") || combined.includes("xhslink.com") || String(text).includes("小红书")) {
+      return "小红书";
+    }
+    if (combined.includes("amap.com") || combined.includes("gaode.com") || String(text).includes("高德")) {
+      return "高德地图";
+    }
+    if (combined.includes("xiaoheihe.cn") || combined.includes("heybox") || String(text).includes("小黑盒")) {
+      return "小黑盒";
+    }
+    if (combined.includes("dianping.com") || String(text).includes("大众点评")) {
+      return "大众点评";
+    }
+    if (combined.includes("meituan.com") || combined.includes("dpurl.cn") || String(text).includes("美团")) {
+      return String(text).includes("大众点评") ? "大众点评" : "美团";
+    }
+    return urlStr ? "原链接" : "";
+  }
+
+  /** 渲染卡片上的来源平台直达按钮 */
+  function renderSourceLinkHtml(item) {
+    const safeUrl = sanitizeHttpUrl(item.sourceUrl);
+    if (!safeUrl) return "";
+    const label = item.sourcePlatform || detectSourcePlatform("", safeUrl) || "原链接";
+    return `<div class="source-link-row"><a class="source-link-pill" href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)} ↗</a></div>`;
+  }
+
   /** 渲染星级 HTML */
   function renderStarsHtml(rating) {
     const num = Number(rating) || 0;
@@ -263,6 +305,10 @@
         : null;
 
     const now = Date.now();
+    const sourceUrl = sanitizeHttpUrl(raw.sourceUrl ?? raw.source_url ?? "");
+    const rawPlatform = String(raw.sourcePlatform ?? raw.source_platform ?? "").trim().slice(0, 30);
+    const sourcePlatform = sourceUrl ? (rawPlatform || detectSourcePlatform("", sourceUrl)) : "";
+
     return {
       id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : generateId(),
       name,
@@ -274,6 +320,8 @@
       rating,
       dishes,
       note: String(raw.note ?? "").trim().slice(0, 200),
+      sourceUrl,
+      sourcePlatform,
       visitCount,
       lastEatenAt,
       isSample: Boolean(raw.isSample),
@@ -389,15 +437,22 @@
     librarySortSelect: document.getElementById("library-sort-select"),
     libraryGrid: document.getElementById("library-grid"),
 
-    // 抽屉编辑表单
+    // 抽屉编辑表单与链接智能导入
     openEditorFab: document.getElementById("open-editor-fab"),
+    quickImportBtn: document.getElementById("quick-import-btn"),
     editorModal: document.getElementById("editor-modal"),
     editorModalTitle: document.getElementById("editor-modal-title"),
     editorCloseBtn: document.getElementById("editor-close-btn"),
     editorCancelBtn: document.getElementById("editor-cancel-btn"),
     editorSubmitBtn: document.getElementById("editor-submit-btn"),
     foodForm: document.getElementById("food-form"),
+    editorImportBox: document.getElementById("editor-import-box"),
+    importRawInput: document.getElementById("import-raw-input"),
+    importPasteBtn: document.getElementById("import-paste-btn"),
+    importParseBtn: document.getElementById("import-parse-btn"),
+    importParseStatus: document.getElementById("import-parse-status"),
     fieldId: document.getElementById("field-id"),
+    fieldSourcePlatform: document.getElementById("field-source-platform"),
     fieldName: document.getElementById("field-name"),
     fieldNameError: document.getElementById("field-name-error"),
     fieldStatusGroup: document.getElementById("field-status-group"),
@@ -410,6 +465,7 @@
     fieldDishes: document.getElementById("field-dishes"),
     fieldDishesPreview: document.getElementById("field-dishes-preview"),
     fieldNote: document.getElementById("field-note"),
+    fieldSourceUrl: document.getElementById("field-source-url"),
 
     // 数据管理弹窗
     openBackupBtn: document.getElementById("open-backup-btn"),
@@ -418,6 +474,7 @@
     backupStatsText: document.getElementById("backup-stats-text"),
     exportJsonBtn: document.getElementById("export-json-btn"),
     importJsonInput: document.getElementById("import-json-input"),
+    copyShortcutUrlBtn: document.getElementById("copy-shortcut-url-btn"),
     restoreSamplesBtn: document.getElementById("restore-samples-btn"),
     clearSamplesModalBtn: document.getElementById("clear-samples-modal-btn"),
 
@@ -514,6 +571,8 @@
         rating: item.rating || 0,
         dishes: Array.isArray(item.dishes) ? item.dishes : [],
         note: item.note || "",
+        source_url: item.sourceUrl || "",
+        source_platform: item.sourcePlatform || "",
         visit_count: item.visitCount || 0,
         last_eaten_at: item.lastEatenAt || null,
         is_sample: Boolean(item.isSample),
@@ -535,6 +594,8 @@
         rating: row.rating,
         dishes: row.dishes,
         note: row.note,
+        sourceUrl: row.source_url,
+        sourcePlatform: row.source_platform,
         visitCount: row.visit_count,
         lastEatenAt: row.last_eaten_at,
         isSample: row.is_sample,
@@ -1067,6 +1128,7 @@
       const noteHtml = activeResult.note
         ? `<p class="note-callout">${escapeHtml(activeResult.note)}</p>`
         : "";
+      const sourceLinkHtml = renderSourceLinkHtml(activeResult);
       const visitText =
         activeResult.visitCount > 0
           ? `已吃过 ${activeResult.visitCount} 次${activeResult.lastEatenAt ? ` · ${formatLastEaten(activeResult.lastEatenAt)}` : ""}`
@@ -1103,6 +1165,7 @@
           ${scenesHtml}
           ${dishesHtml}
           ${noteHtml}
+          ${sourceLinkHtml}
 
           <div class="result-footer">
             <span class="visit-stat">${escapeHtml(visitText)}</span>
@@ -1351,6 +1414,7 @@
           : "";
 
         const noteHtml = item.note ? `<p class="card-note">${escapeHtml(item.note)}</p>` : "";
+        const sourceLinkHtml = renderSourceLinkHtml(item);
 
         let visitMeta = "未打卡";
         if (item.status === "avoid") {
@@ -1386,6 +1450,7 @@
             ${scenesHtml}
             ${dishesHtml}
             ${noteHtml}
+            ${sourceLinkHtml}
 
             <div class="card-footer">
               <span class="card-visit-meta">${escapeHtml(visitMeta)}</span>
@@ -1451,8 +1516,226 @@
       .join("");
   }
 
-  function openEditorModal(itemToEdit = null) {
+  function setImportStatus(text, tone = "ok") {
+    if (!dom.importParseStatus) return;
+    if (!text) {
+      dom.importParseStatus.textContent = "";
+      dom.importParseStatus.classList.add("is-hidden");
+      dom.importParseStatus.classList.remove("is-warn", "is-error");
+      return;
+    }
+    dom.importParseStatus.textContent = text;
+    dom.importParseStatus.classList.remove("is-hidden", "is-warn", "is-error");
+    if (tone === "warn") dom.importParseStatus.classList.add("is-warn");
+    if (tone === "error") dom.importParseStatus.classList.add("is-error");
+  }
+
+  /** 本地离线/兜底分享文案解析器（与云函数字段完全对齐） */
+  function localParseShareText(rawText) {
+    const text = String(rawText || "").trim();
+    const urlMatch = text.match(/https?:\/\/[^\s"'<>，。！？；）】》\u4e00-\u9fa5]+/i);
+    const sourceUrl = urlMatch ? sanitizeHttpUrl(urlMatch[0].replace(/[.,;:!?)\]}'"]+$/, "")) : "";
+    const sourcePlatform = detectSourcePlatform(text, sourceUrl);
+
+    const platformNoise = new Set(["小红书", "美团", "美团外卖", "大众点评", "高德地图", "小黑盒", "抖音", "微信", "链接"]);
+    let name = "";
+    for (const m of text.matchAll(/[【「]([^】」]{2,40})[】」]/g)) {
+      if (m[1] && !platformNoise.has(m[1].trim())) {
+        name = m[1].trim().slice(0, 40);
+        break;
+      }
+    }
+
+    const cleaned = text
+      .replace(/https?:\/\/[^\s"'<>，。！？；）】》\u4e00-\u9fa5]+/gi, "")
+      .replace(/复制本条信息[，,]?打开【?小红书】?App查看精彩内容[!！。]?/gi, "")
+      .replace(/我在高德地图发现了/g, "")
+      .replace(/点击查看[：:]?/g, "")
+      .replace(/^\s*\d{1,3}\s+(?=[\u4e00-\u9fa5A-Za-z【「])/, "")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    if (!name && cleaned) {
+      name = (cleaned.split(/[。\n！？!?]|位于|人均|地址/)[0] || cleaned).trim().slice(0, 40);
+    }
+
+    const budgetMatch = text.match(/人均\s*[￥¥]?\s*(\d{1,4})/) || text.match(/[￥¥]\s*(\d{1,4})\s*[/／]\s*人/);
+    const budget = budgetMatch ? Math.min(9999, parseInt(budgetMatch[1], 10)) : null;
+
+    const ratingMatch = text.match(/([1-5](?:\.\d)?)\s*分/);
+    const rating = ratingMatch ? Math.max(0, Math.min(5, Math.round(parseFloat(ratingMatch[1])))) : 0;
+
+    const locMatch = text.match(/(?:位于|地址|坐标)[：:\s]*([^，,。\n!！?？http]{2,36})/) || text.match(/[（(]([^（）()]{2,18}(?:店|分店|广场|商圈|商场|中心|路|街))[）)]/);
+    const location = locMatch ? locMatch[1].trim().slice(0, 40) : "";
+
+    let cuisine = "其他风味";
+    const cuisineRules = [
+      ["火锅烤肉", /(火锅|牛肉锅|潮汕牛肉|烤肉|烧肉|寿喜烧|串串|麻辣烫|铜锅|涮肉|烤鱼)/i],
+      ["面食粉面", /(拌面|拉面|面馆|面条|粉面|米粉|米线|螺蛳粉|河粉|肠粉|饺子|馄饨|生煎|小笼包|锅贴)/i],
+      ["日韩料理", /(日料|寿司|刺身|居酒屋|日式|咖喱|炸猪排|鳗鱼|韩料|部队锅|石锅拌饭)/i],
+      ["西餐轻食", /(西餐|牛排|披萨|意面|汉堡|轻食|沙拉|brunch|法餐|bistro|贝果|三明治)/i],
+      ["小吃快餐", /(烧烤|烤串|炸鸡|小吃|夜市|卤味|煎饼|麻辣拌|盖饭|煲仔饭|快餐|肉夹馍)/i],
+      ["饮品甜点", /(奶茶|咖啡|coffee|甜品|甜点|蛋糕|面包|烘焙|gelato|冰淇淋|糖水|茶饮|可颂)/i],
+      ["中餐炒菜", /(川菜|粤菜|湘菜|本帮|炒菜|小馆|砂锅|酸菜鱼|小龙虾|早茶|茶餐厅|大排档|私房菜|家常菜)/i]
+    ];
+    for (const [c, re] of cuisineRules) {
+      if (re.test(text)) {
+        cuisine = c;
+        break;
+      }
+    }
+
+    const scenes = [];
+    if (/(早餐|早点|早茶|肠粉|煎饼)/i.test(text)) scenes.push("早餐");
+    if (/(午餐|午饭|工作日|工作餐)/i.test(text)) scenes.push("午餐");
+    if (/(晚餐|晚饭|正餐)/i.test(text)) scenes.push("晚餐");
+    if (/(宵夜|夜宵|深夜|夜市|烤串|烧烤)/i.test(text)) scenes.push("宵夜");
+    if (/(一人食|独自|单人|轻食|拌面)/i.test(text)) scenes.push("一人食");
+    if (/(聚餐|朋友|请客|火锅|烤肉)/i.test(text)) scenes.push("聚餐");
+    if (/(外卖|配送)/i.test(text)) scenes.push("外卖");
+    if (/(堂食|探店|到店|高德)/i.test(text) || scenes.length === 0) scenes.push("堂食");
+
+    const dishes = [];
+    const dishMatch = text.match(/(?:必点|招牌|推荐菜|强推)[：:\s]*([^。\n!！?？http]{2,60})/);
+    if (dishMatch && dishMatch[1]) {
+      dishes.push(...parseDishesInput(dishMatch[1]));
+    }
+
+    return {
+      ok: true,
+      parseQuality: name ? "text_only" : "url_only",
+      fetchBlocked: false,
+      data: {
+        name,
+        cuisine,
+        scenes: Array.from(new Set(scenes)),
+        budget,
+        location,
+        status: "wishlist",
+        rating,
+        dishes: dishes.slice(0, 6),
+        note: cleaned === name ? "" : cleaned.slice(0, 160),
+        sourceUrl,
+        sourcePlatform
+      }
+    };
+  }
+
+  /** 将解析出的美食数据预填进表单 */
+  function applyParsedDataToEditor(result) {
+    const d = result && result.data ? result.data : null;
+    if (!d) return;
+
+    if (d.name) {
+      dom.fieldName.value = d.name;
+      dom.fieldNameError.classList.add("is-hidden");
+    }
+    state.editor.status = STATUS_META[d.status] ? d.status : "wishlist";
+    state.editor.rating = Number.isFinite(Number(d.rating)) ? Number(d.rating) : 0;
+    state.editor.cuisine = CUISINE_ICON_MAP[d.cuisine] ? d.cuisine : "其他风味";
+    state.editor.scenes = new Set(Array.isArray(d.scenes) && d.scenes.length ? d.scenes.filter((s) => SCENES.includes(s)) : ["堂食"]);
+
+    dom.fieldBudget.value = d.budget ?? "";
+    dom.fieldLocation.value = d.location || "";
+    dom.fieldDishes.value = Array.isArray(d.dishes) ? d.dishes.join("、") : "";
+    dom.fieldNote.value = d.note || "";
+    dom.fieldSourceUrl.value = d.sourceUrl || "";
+    dom.fieldSourcePlatform.value = d.sourcePlatform || "";
+
+    renderEditorStatusButtons();
+    renderEditorStars();
+    renderEditorCuisineGrid();
+    renderEditorScenes();
+    renderDishesPreview();
+
+    const platformTag = d.sourcePlatform ? `「${d.sourcePlatform}」` : "";
+    if (d.name) {
+      setImportStatus(`✓ 已从${platformTag}自动识别并预填，确认或微调后点「保存收藏」即可`, "ok");
+    } else if (d.sourceUrl) {
+      setImportStatus(`已保留${platformTag}原链接（该平台限制直接读取详情），请顺手补一下店名即可保存`, "warn");
+      dom.fieldName.focus();
+    } else {
+      setImportStatus("未检测到有效链接或店名，请检查粘贴内容或手动填写", "warn");
+    }
+  }
+
+  /** 调用云端 parse-food-link 识别链接/分享文案（离线自动回退本地解析） */
+  async function runSmartLinkParse(explicitText = null) {
+    const rawText = (explicitText !== null ? explicitText : dom.importRawInput.value).trim();
+    if (!rawText) {
+      setImportStatus("请先粘贴美团、小红书、高德地图或小黑盒的分享链接/文案", "error");
+      dom.importRawInput.focus();
+      return;
+    }
+
+    if (explicitText !== null) {
+      dom.importRawInput.value = rawText;
+    }
+
+    dom.importParseBtn.disabled = true;
+    dom.importParseBtn.textContent = "识别中…";
+    setImportStatus("正在跟踪短链并提取店铺信息…", "warn");
+
+    try {
+      let result = null;
+      if (navigator.onLine) {
+        try {
+          const resp = await fetch(`${SUPABASE_CONFIG.url}/functions/v1/parse-food-link`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              apikey: SUPABASE_CONFIG.publishableKey
+            },
+            body: JSON.stringify({ rawText })
+          });
+          if (resp.ok) {
+            result = await resp.json();
+          }
+        } catch (err) {
+          console.warn("云端链接解析失败，切换至本地解析：", err);
+        }
+      }
+
+      if (!result || !result.ok) {
+        result = localParseShareText(rawText);
+      }
+      applyParsedDataToEditor(result);
+    } finally {
+      dom.importParseBtn.disabled = false;
+      dom.importParseBtn.textContent = "智能识别";
+    }
+  }
+
+  /** 尝试一键读取剪贴板并自动触发识别 */
+  async function readClipboardAndParse(openModalFirst = false) {
+    if (openModalFirst) {
+      openEditorModal(null, { focusImport: true });
+    }
+
+    if (!navigator.clipboard || typeof navigator.clipboard.readText !== "function") {
+      setImportStatus("当前浏览器不支持自动读剪贴板，请直接长按上方输入框粘贴后点「智能识别」", "warn");
+      dom.importRawInput.focus();
+      return;
+    }
+
+    try {
+      const clipText = (await navigator.clipboard.readText()).trim();
+      if (!clipText) {
+        setImportStatus("剪贴板目前是空的，请先去美团/小红书/高德复制分享链接再来粘贴", "warn");
+        dom.importRawInput.focus();
+        return;
+      }
+      await runSmartLinkParse(clipText);
+    } catch (_) {
+      setImportStatus("请直接长按上方输入框粘贴链接，然后点「智能识别」", "warn");
+      dom.importRawInput.focus();
+    }
+  }
+
+  function openEditorModal(itemToEdit = null, options = {}) {
     dom.fieldNameError.classList.add("is-hidden");
+    setImportStatus("");
+    if (dom.importRawInput) dom.importRawInput.value = "";
 
     if (itemToEdit) {
       state.editor.mode = "edit";
@@ -1464,12 +1747,15 @@
 
       dom.editorModalTitle.textContent = "编辑美食攻略";
       dom.editorSubmitBtn.textContent = "保存修改";
+      if (dom.editorImportBox) dom.editorImportBox.classList.add("is-hidden");
       dom.fieldId.value = itemToEdit.id;
       dom.fieldName.value = itemToEdit.name;
       dom.fieldBudget.value = itemToEdit.budget ?? "";
       dom.fieldLocation.value = itemToEdit.location || "";
       dom.fieldDishes.value = (itemToEdit.dishes || []).join("、");
       dom.fieldNote.value = itemToEdit.note || "";
+      dom.fieldSourceUrl.value = itemToEdit.sourceUrl || "";
+      dom.fieldSourcePlatform.value = itemToEdit.sourcePlatform || "";
     } else {
       state.editor.mode = "create";
       state.editor.editingId = null;
@@ -1480,12 +1766,15 @@
 
       dom.editorModalTitle.textContent = "记下一家好味道";
       dom.editorSubmitBtn.textContent = "保存收藏";
+      if (dom.editorImportBox) dom.editorImportBox.classList.remove("is-hidden");
       dom.fieldId.value = "";
       dom.fieldName.value = "";
       dom.fieldBudget.value = "";
       dom.fieldLocation.value = "";
       dom.fieldDishes.value = "";
       dom.fieldNote.value = "";
+      dom.fieldSourceUrl.value = "";
+      dom.fieldSourcePlatform.value = "";
     }
 
     renderEditorStatusButtons();
@@ -1498,7 +1787,13 @@
     dom.editorModal.setAttribute("aria-hidden", "false");
     document.body.classList.add("modal-open");
 
-    setTimeout(() => dom.fieldName.focus(), 60);
+    setTimeout(() => {
+      if (options.focusImport && dom.importRawInput) {
+        dom.importRawInput.focus();
+      } else {
+        dom.fieldName.focus();
+      }
+    }, 60);
   }
 
   function closeEditorModal() {
@@ -1522,6 +1817,11 @@
     const budget = budgetNum && budgetNum > 0 ? Math.min(9999, budgetNum) : null;
     const now = Date.now();
 
+    const sourceUrl = sanitizeHttpUrl(dom.fieldSourceUrl.value);
+    const sourcePlatform = sourceUrl
+      ? (dom.fieldSourcePlatform.value.trim() || detectSourcePlatform("", sourceUrl))
+      : "";
+
     const payload = {
       name: name.slice(0, 40),
       cuisine: state.editor.cuisine,
@@ -1532,6 +1832,8 @@
       rating: state.editor.rating,
       dishes: parseDishesInput(dom.fieldDishes.value),
       note: dom.fieldNote.value.trim().slice(0, 200),
+      sourceUrl,
+      sourcePlatform,
       updatedAt: now
     };
 
@@ -1964,8 +2266,17 @@
       }
     });
 
-    // 新增 / 编辑抽屉表单交互
+    // 新增 / 编辑抽屉与链接智能导入交互
     dom.openEditorFab.addEventListener("click", () => openEditorModal(null));
+    if (dom.quickImportBtn) {
+      dom.quickImportBtn.addEventListener("click", () => readClipboardAndParse(true));
+    }
+    if (dom.importPasteBtn) {
+      dom.importPasteBtn.addEventListener("click", () => readClipboardAndParse(false));
+    }
+    if (dom.importParseBtn) {
+      dom.importParseBtn.addEventListener("click", () => runSmartLinkParse());
+    }
     dom.editorCloseBtn.addEventListener("click", closeEditorModal);
     dom.editorCancelBtn.addEventListener("click", closeEditorModal);
     dom.editorModal.addEventListener("click", (e) => {
@@ -2023,6 +2334,18 @@
     });
     dom.exportJsonBtn.addEventListener("click", exportBackupJson);
     dom.importJsonInput.addEventListener("change", handleImportFile);
+    if (dom.copyShortcutUrlBtn) {
+      dom.copyShortcutUrlBtn.addEventListener("click", async () => {
+        const base = `${window.location.origin}${window.location.pathname}`;
+        const templateUrl = `${base}?import=`;
+        try {
+          await navigator.clipboard.writeText(templateUrl);
+          showToast("已复制快捷指令入口前缀，在快捷指令「打开 URL」后拼接剪贴板即可 ✓");
+        } catch (_) {
+          showToast(`入口格式：${templateUrl}剪贴板内容`);
+        }
+      });
+    }
     dom.restoreSamplesBtn.addEventListener("click", restoreSampleItems);
     dom.clearSamplesModalBtn.addEventListener("click", clearSampleItems);
 
@@ -2081,6 +2404,22 @@
     }
   }
 
+  /** 支持 iPhone 快捷指令通过 ?import=... / ?url=... / ?text=... 直达导入 */
+  function handleIncomingImportParam() {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const incoming = (params.get("import") || params.get("text") || params.get("url") || "").trim();
+      if (!incoming) return;
+
+      // 清理地址栏参数，避免后续刷新重复触发
+      const cleanUrl = `${window.location.pathname}${window.location.hash || ""}`;
+      window.history.replaceState({}, document.title, cleanUrl);
+
+      openEditorModal(null, { focusImport: true });
+      runSmartLinkParse(incoming);
+    } catch (_) {}
+  }
+
   /* ========================================================================
      16. 启动初始化
      ======================================================================== */
@@ -2089,4 +2428,5 @@
   setupPwaExperience();
   renderAll();
   CloudSync.init();
+  handleIncomingImportParam();
 })();

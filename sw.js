@@ -2,7 +2,7 @@
  * 食单 PWA 离线缓存 Service Worker
  * 策略：同源静态资源采用「网络优先 + 离线缓存回退」，有网自动获取最新版，断网无缝离线打开
  */
-const CACHE_NAME = "food-guide-pwa-v2";
+const CACHE_NAME = "food-guide-pwa-v3";
 
 const PRECACHE_ASSETS = [
   "./",
