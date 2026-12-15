@@ -233,6 +233,69 @@ button {
   color: var(--accent);
 }
 
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.sync-pill:hover {
+  background: var(--bg-subtle);
+}
+
+.sync-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.sync-pill.is-live {
+  background: var(--status-favorite-bg);
+  border-color: var(--status-favorite-bd);
+  color: var(--status-favorite-fg);
+}
+
+.sync-pill.is-live .sync-dot {
+  background: var(--status-favorite-fg);
+}
+
+.sync-pill.is-syncing {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.sync-pill.is-syncing .sync-dot {
+  background: var(--accent);
+}
+
+.sync-pill.is-offline {
+  background: var(--status-wishlist-bg);
+  border-color: var(--status-wishlist-bd);
+  color: var(--status-wishlist-fg);
+}
+
+.sync-pill.is-offline .sync-dot {
+  background: var(--status-wishlist-fg);
+}
+
 .icon-text-btn {
   display: inline-flex;
   align-items: center;
@@ -1721,6 +1784,11 @@ textarea:focus {
 
   .btn-label-desktop {
     display: none;
+  }
+
+  .sync-pill {
+    padding: 5px 9px;
+    font-size: 11.5px;
   }
 
   .icon-text-btn {

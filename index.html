@@ -45,8 +45,12 @@
           </button>
         </nav>
 
-        <!-- 数据管理入口 -->
+        <!-- 云端同步状态 + 数据管理入口 -->
         <div class="header-actions">
+          <button type="button" class="sync-pill is-syncing" id="sync-status-pill" title="点击立即同步云端共享食单" aria-label="云端同步状态">
+            <span class="sync-dot" aria-hidden="true"></span>
+            <span class="sync-label" id="sync-status-label">连接中</span>
+          </button>
           <button type="button" class="icon-text-btn" id="open-backup-btn" aria-label="数据管理与备份">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
@@ -415,6 +419,8 @@
   <!-- 全局轻量 Toast 容器（支持交互按钮如「转为常去」「撤销删除」） -->
   <div id="toast-container" class="toast-container" role="status" aria-live="polite"></div>
 
+  <!-- Supabase 官方客户端（用于秒级实时同步，不可用时自动回退原生 fetch） -->
+  <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
   <script defer src="app.js"></script>
 </body>
 </html>

@@ -10,6 +10,12 @@
      ======================================================================== */
   const STORAGE_KEY = "food_guide_v1";
 
+  // Supabase 云端共享食单配置（仅使用公开 publishable key，数据通过 RLS 策略受控访问）
+  const SUPABASE_CONFIG = {
+    url: "https://bkoondcnjywxzyurgeqz.supabase.co",
+    publishableKey: "sb_publishable_aQpFA74D6supzHa18iZ5-w_ErJxzKIi"
+  };
+
   const CUISINES = [
     { name: "中餐炒菜", icon: "🥢" },
     { name: "面食粉面", icon: "🍜" },
@@ -415,8 +421,10 @@
     restoreSamplesBtn: document.getElementById("restore-samples-btn"),
     clearSamplesModalBtn: document.getElementById("clear-samples-modal-btn"),
 
-    // Toast 与 iPhone 主屏幕安装引导
+    // Toast、云端同步状态与 iPhone 主屏幕安装引导
     toastContainer: document.getElementById("toast-container"),
+    syncStatusPill: document.getElementById("sync-status-pill"),
+    syncStatusLabel: document.getElementById("sync-status-label"),
     iosInstallBanner: document.getElementById("ios-install-banner"),
     iosInstallDismiss: document.getElementById("ios-install-dismiss")
   };
@@ -458,6 +466,424 @@
       dom.toastContainer.innerHTML = "";
     }, duration);
   }
+
+  /* ========================================================================
+     7.5 Supabase 云端实时同步层（支持秒级 Realtime 推送 + 断网本地兜底）
+     ======================================================================== */
+  const CloudSync = (function () {
+    let client = null;
+    let channel = null;
+    let realtimeConnected = false;
+    let fallbackPollTimer = null;
+    const recentLocalWrites = new Map();
+
+    function markLocalWrite(id) {
+      if (!id) return;
+      recentLocalWrites.set(id, Date.now());
+      setTimeout(() => {
+        const ts = recentLocalWrites.get(id);
+        if (ts && Date.now() - ts >= 3200) {
+          recentLocalWrites.delete(id);
+        }
+      }, 3500);
+    }
+
+    function isRecentLocalWrite(id) {
+      const ts = recentLocalWrites.get(id);
+      return Boolean(ts && Date.now() - ts < 3500);
+    }
+
+    function setSyncUI(mode, text) {
+      if (!dom.syncStatusPill || !dom.syncStatusLabel) return;
+      dom.syncStatusPill.classList.remove("is-live", "is-syncing", "is-offline");
+      if (mode === "live") dom.syncStatusPill.classList.add("is-live");
+      else if (mode === "syncing") dom.syncStatusPill.classList.add("is-syncing");
+      else dom.syncStatusPill.classList.add("is-offline");
+      dom.syncStatusLabel.textContent = text;
+    }
+
+    function itemToRow(item) {
+      return {
+        id: item.id,
+        name: item.name,
+        cuisine: item.cuisine,
+        scenes: Array.isArray(item.scenes) ? item.scenes : [],
+        budget: item.budget ?? null,
+        location: item.location || "",
+        status: item.status,
+        rating: item.rating || 0,
+        dishes: Array.isArray(item.dishes) ? item.dishes : [],
+        note: item.note || "",
+        visit_count: item.visitCount || 0,
+        last_eaten_at: item.lastEatenAt || null,
+        is_sample: Boolean(item.isSample),
+        created_at: Math.round(item.createdAt || Date.now()),
+        updated_at: Math.round(item.updatedAt || Date.now())
+      };
+    }
+
+    function rowToItem(row) {
+      if (!row || typeof row !== "object") return null;
+      return sanitizeItem({
+        id: row.id,
+        name: row.name,
+        cuisine: row.cuisine,
+        scenes: row.scenes,
+        budget: row.budget,
+        location: row.location,
+        status: row.status,
+        rating: row.rating,
+        dishes: row.dishes,
+        note: row.note,
+        visitCount: row.visit_count,
+        lastEatenAt: row.last_eaten_at,
+        isSample: row.is_sample,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at
+      });
+    }
+
+    function restHeaders(extra = {}) {
+      return {
+        apikey: SUPABASE_CONFIG.publishableKey,
+        "Content-Type": "application/json",
+        ...extra
+      };
+    }
+
+    async function restFetch(path, options = {}) {
+      const resp = await fetch(`${SUPABASE_CONFIG.url}/rest/v1/${path}`, {
+        ...options,
+        headers: restHeaders(options.headers || {})
+      });
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+      const text = await resp.text();
+      return text ? JSON.parse(text) : null;
+    }
+
+    function ensureClient() {
+      if (client) return client;
+      if (window.supabase && typeof window.supabase.createClient === "function") {
+        client = window.supabase.createClient(SUPABASE_CONFIG.url, SUPABASE_CONFIG.publishableKey, {
+          auth: { persistSession: false, autoRefreshToken: false }
+        });
+      }
+      return client;
+    }
+
+    async function syncFromCloud(silent = true) {
+      if (!navigator.onLine) {
+        setSyncUI("offline", "离线缓存");
+        return false;
+      }
+
+      if (!silent) {
+        setSyncUI("syncing", "同步中");
+      }
+
+      try {
+        let rows = [];
+        let stateRows = [];
+
+        const sb = ensureClient();
+        if (sb) {
+          const [itemsRes, stateRes] = await Promise.all([
+            sb.from("food_items").select("*").order("updated_at", { ascending: false }),
+            sb.from("app_state").select("*").eq("id", "shared")
+          ]);
+          if (itemsRes.error) throw itemsRes.error;
+          if (stateRes.error) throw stateRes.error;
+          rows = itemsRes.data || [];
+          stateRows = stateRes.data || [];
+        } else {
+          const [itemsData, stateData] = await Promise.all([
+            restFetch("food_items?select=*&order=updated_at.desc"),
+            restFetch("app_state?select=*&id=eq.shared")
+          ]);
+          rows = Array.isArray(itemsData) ? itemsData : [];
+          stateRows = Array.isArray(stateData) ? stateData : [];
+        }
+
+        store.items = rows.map(rowToItem).filter(Boolean);
+        store.todayDecision = stateRows[0] ? stateRows[0].today_decision || null : null;
+
+        if (state.picker.resultId && !store.items.some((i) => i.id === state.picker.resultId && i.status !== "avoid")) {
+          state.picker.resultId = null;
+        }
+
+        saveStore(store);
+        renderAll();
+        updateBackupStats();
+        setSyncUI("live", realtimeConnected ? "实时同步" : "云端已连");
+        if (!silent) {
+          showToast("已与云端共享食单同步 ✓");
+        }
+        return true;
+      } catch (err) {
+        console.warn("云端同步失败，当前使用本地缓存：", err);
+        setSyncUI("offline", "离线缓存");
+        if (!silent) {
+          showToast("暂时无法连接云端，当前展示本地缓存");
+        }
+        return false;
+      }
+    }
+
+    async function upsertItems(items) {
+      const list = (Array.isArray(items) ? items : [items]).filter(Boolean);
+      if (list.length === 0) return;
+      list.forEach((item) => markLocalWrite(item.id));
+      const rows = list.map(itemToRow);
+
+      try {
+        const sb = ensureClient();
+        if (sb) {
+          const { error } = await sb.from("food_items").upsert(rows, { onConflict: "id" });
+          if (error) throw error;
+        } else {
+          await restFetch("food_items?on_conflict=id", {
+            method: "POST",
+            headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+            body: JSON.stringify(rows)
+          });
+        }
+        setSyncUI("live", realtimeConnected ? "实时同步" : "云端已连");
+      } catch (err) {
+        console.warn("写入云端失败：", err);
+        setSyncUI("offline", "离线缓存");
+      }
+    }
+
+    async function deleteItemById(id) {
+      if (!id) return;
+      markLocalWrite(id);
+      try {
+        const sb = ensureClient();
+        if (sb) {
+          const { error } = await sb.from("food_items").delete().eq("id", id);
+          if (error) throw error;
+        } else {
+          await restFetch(`food_items?id=eq.${encodeURIComponent(id)}`, { method: "DELETE" });
+        }
+        setSyncUI("live", realtimeConnected ? "实时同步" : "云端已连");
+      } catch (err) {
+        console.warn("删除云端记录失败：", err);
+        setSyncUI("offline", "离线缓存");
+      }
+    }
+
+    async function deleteSampleItems() {
+      store.items.filter((i) => i.isSample).forEach((i) => markLocalWrite(i.id));
+      try {
+        const sb = ensureClient();
+        if (sb) {
+          const { error } = await sb.from("food_items").delete().eq("is_sample", true);
+          if (error) throw error;
+        } else {
+          await restFetch("food_items?is_sample=eq.true", { method: "DELETE" });
+        }
+      } catch (err) {
+        console.warn("清空云端示例失败：", err);
+        setSyncUI("offline", "离线缓存");
+      }
+    }
+
+    async function replaceAllItems(newItems) {
+      const keepIds = new Set(newItems.map((i) => i.id));
+      try {
+        const sb = ensureClient();
+        let remoteIds = [];
+        if (sb) {
+          const { data, error } = await sb.from("food_items").select("id");
+          if (error) throw error;
+          remoteIds = (data || []).map((r) => r.id);
+        } else {
+          const data = await restFetch("food_items?select=id");
+          remoteIds = (data || []).map((r) => r.id);
+        }
+
+        const toDelete = remoteIds.filter((id) => !keepIds.has(id));
+        if (toDelete.length > 0) {
+          toDelete.forEach(markLocalWrite);
+          if (sb) {
+            const { error } = await sb.from("food_items").delete().in("id", toDelete);
+            if (error) throw error;
+          } else {
+            const inExpr = toDelete.map((id) => `"${id.replace(/"/g, "")}"`).join(",");
+            await restFetch(`food_items?id=in.(${encodeURIComponent(inExpr)})`, { method: "DELETE" });
+          }
+        }
+        await upsertItems(newItems);
+      } catch (err) {
+        console.warn("全量覆盖云端数据失败：", err);
+        setSyncUI("offline", "离线缓存");
+      }
+    }
+
+    async function saveTodayDecision(decision) {
+      markLocalWrite("__today_decision__");
+      const row = {
+        id: "shared",
+        today_decision: decision || null,
+        updated_at: Date.now()
+      };
+      try {
+        const sb = ensureClient();
+        if (sb) {
+          const { error } = await sb.from("app_state").upsert(row, { onConflict: "id" });
+          if (error) throw error;
+        } else {
+          await restFetch("app_state?on_conflict=id", {
+            method: "POST",
+            headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+            body: JSON.stringify(row)
+          });
+        }
+      } catch (err) {
+        console.warn("同步今日已定状态失败：", err);
+      }
+    }
+
+    function applyRealtimeFoodChange(payload) {
+      const eventType = payload.eventType;
+      if (eventType === "DELETE") {
+        const deletedId = payload.old && payload.old.id;
+        if (!deletedId) return;
+        const idx = store.items.findIndex((i) => i.id === deletedId);
+        if (idx === -1) return;
+        const [removed] = store.items.splice(idx, 1);
+        if (state.picker.resultId === deletedId) {
+          state.picker.resultId = null;
+        }
+        saveStore(store);
+        renderAll();
+        updateBackupStats();
+        if (!isRecentLocalWrite(deletedId)) {
+          showToast(`云端同步：移除了「${removed.name}」`);
+        }
+        return;
+      }
+
+      const incoming = rowToItem(payload.new);
+      if (!incoming) return;
+
+      const idx = store.items.findIndex((i) => i.id === incoming.id);
+      if (idx >= 0) {
+        if (store.items[idx].updatedAt > incoming.updatedAt) return;
+        store.items[idx] = incoming;
+      } else {
+        store.items.unshift(incoming);
+      }
+
+      if (incoming.status === "avoid" && state.picker.resultId === incoming.id) {
+        state.picker.resultId = null;
+      }
+
+      saveStore(store);
+      renderAll();
+      updateBackupStats();
+
+      if (!isRecentLocalWrite(incoming.id)) {
+        const verb = eventType === "INSERT" ? "新增了" : "更新了";
+        showToast(`云端同步：朋友${verb}「${incoming.name}」`);
+      }
+    }
+
+    function applyRealtimeAppState(payload) {
+      if (!payload.new || payload.new.id !== "shared") return;
+      store.todayDecision = payload.new.today_decision || null;
+      saveStore(store);
+      renderSlotStage();
+
+      if (!isRecentLocalWrite("__today_decision__") && store.todayDecision && store.todayDecision.date === getLocalDateStr(0)) {
+        showToast(`云端同步：今日已定「${store.todayDecision.name}」🎉`);
+      }
+    }
+
+    function startFallbackPolling() {
+      if (fallbackPollTimer) return;
+      fallbackPollTimer = setInterval(() => {
+        if (!document.hidden && navigator.onLine && !realtimeConnected) {
+          syncFromCloud(true);
+        }
+      }, 15000);
+    }
+
+    function subscribeRealtime() {
+      const sb = ensureClient();
+      if (!sb) {
+        startFallbackPolling();
+        return;
+      }
+
+      if (channel) {
+        try {
+          sb.removeChannel(channel);
+        } catch (_) {}
+        channel = null;
+      }
+
+      channel = sb
+        .channel("shared-food-guide-live")
+        .on("postgres_changes", { event: "*", schema: "public", table: "food_items" }, applyRealtimeFoodChange)
+        .on("postgres_changes", { event: "*", schema: "public", table: "app_state" }, applyRealtimeAppState)
+        .subscribe((status) => {
+          if (status === "SUBSCRIBED") {
+            realtimeConnected = true;
+            setSyncUI("live", "实时同步");
+          } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+            realtimeConnected = false;
+            setSyncUI(navigator.onLine ? "syncing" : "offline", navigator.onLine ? "重连中" : "离线缓存");
+            startFallbackPolling();
+          }
+        });
+    }
+
+    function init() {
+      setSyncUI("syncing", "连接中");
+      syncFromCloud(true);
+      subscribeRealtime();
+      startFallbackPolling();
+
+      // iPhone PWA 从后台切回前台或恢复网络时，自动拉取最新共享数据并重连 Realtime
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden && navigator.onLine) {
+          syncFromCloud(true);
+          if (!realtimeConnected) subscribeRealtime();
+        }
+      });
+
+      window.addEventListener("online", () => {
+        setSyncUI("syncing", "同步中");
+        syncFromCloud(true);
+        subscribeRealtime();
+      });
+
+      window.addEventListener("offline", () => {
+        realtimeConnected = false;
+        setSyncUI("offline", "离线缓存");
+      });
+
+      if (dom.syncStatusPill) {
+        dom.syncStatusPill.addEventListener("click", () => {
+          syncFromCloud(false);
+          if (!realtimeConnected) subscribeRealtime();
+        });
+      }
+    }
+
+    return {
+      init,
+      syncFromCloud,
+      upsertItems,
+      deleteItemById,
+      deleteSampleItems,
+      replaceAllItems,
+      saveTodayDecision
+    };
+  })();
 
   /* ========================================================================
      8. 抽签候选池计算与老虎机引擎
@@ -770,6 +1196,8 @@
 
     saveStore(store);
     renderAll();
+    CloudSync.upsertItems(item);
+    CloudSync.saveTodayDecision(store.todayDecision);
 
     if (wasWishlist) {
       showToast(`已打卡「${item.name}」！好吃的话要顺手转为「常去」吗？`, {
@@ -781,6 +1209,7 @@
           target.updatedAt = Date.now();
           saveStore(store);
           renderAll();
+          CloudSync.upsertItems(target);
           showToast(`「${target.name}」已转为「常去」✓`);
         }
       });
@@ -1119,6 +1548,7 @@
         saveStore(store);
         closeEditorModal();
         renderAll();
+        CloudSync.upsertItems(target);
         showToast(`已更新「${target.name}」`);
       }
     } else {
@@ -1134,6 +1564,7 @@
       saveStore(store);
       closeEditorModal();
       renderAll();
+      CloudSync.upsertItems(newItem);
       showToast(`已收藏「${newItem.name}」✨`);
     }
   }
@@ -1152,13 +1583,16 @@
 
     saveStore(store);
     renderAll();
+    CloudSync.deleteItemById(id);
 
     showToast(`已删除「${removed.name}」`, {
       actionLabel: "撤销",
       onAction: () => {
+        removed.updatedAt = Date.now();
         store.items.splice(Math.min(index, store.items.length), 0, removed);
         saveStore(store);
         renderAll();
+        CloudSync.upsertItems(removed);
         showToast(`已恢复「${removed.name}」`);
       }
     });
@@ -1170,6 +1604,7 @@
       showToast("当前没有内置示例数据");
       return;
     }
+    CloudSync.deleteSampleItems();
     store.items = store.items.filter((i) => !i.isSample);
     if (state.picker.resultId && !store.items.some((i) => i.id === state.picker.resultId)) {
       state.picker.resultId = null;
@@ -1183,28 +1618,29 @@
   function restoreSampleItems() {
     const samples = buildSampleItems();
     const existingIds = new Set(store.items.map((i) => i.id));
-    let added = 0;
+    const addedItems = [];
     samples.forEach((sample) => {
       if (!existingIds.has(sample.id)) {
         store.items.push(sample);
-        added += 1;
+        addedItems.push(sample);
       }
     });
-    if (added === 0) {
+    if (addedItems.length === 0) {
       showToast("示例美食都已经在列表里啦");
       return;
     }
     saveStore(store);
     renderAll();
     updateBackupStats();
-    showToast(`已恢复 ${added} 条内置示例美食`);
+    CloudSync.upsertItems(addedItems);
+    showToast(`已恢复 ${addedItems.length} 条内置示例美食`);
   }
 
   function updateBackupStats() {
     const total = store.items.length;
     const samples = store.items.filter((i) => i.isSample).length;
     const custom = total - samples;
-    dom.backupStatsText.textContent = `当前本地共保存 ${total} 家美食（自建 ${custom} 家，内置示例 ${samples} 家）。所有数据仅存于本机浏览器。`;
+    dom.backupStatsText.textContent = `共享食单共保存 ${total} 家美食（自建 ${custom} 家，示例 ${samples} 家）。改动自动实时同步给所有人，断网时保留本地缓存。`;
   }
 
   function openBackupModal() {
@@ -1268,7 +1704,8 @@
           renderAll();
           updateBackupStats();
           closeBackupModal();
-          showToast(`已全量覆盖导入 ${cleaned.length} 家美食`);
+          CloudSync.replaceAllItems(cleaned);
+          showToast(`已全量覆盖导入 ${cleaned.length} 家美食并同步至云端`);
         } else {
           const map = new Map(store.items.map((item) => [item.id, item]));
           let added = 0;
@@ -1286,7 +1723,8 @@
           renderAll();
           updateBackupStats();
           closeBackupModal();
-          showToast(`合并完成：新增 ${added} 家，更新 ${updated} 家`);
+          CloudSync.upsertItems(cleaned);
+          showToast(`合并完成并同步云端：新增 ${added} 家，更新 ${updated} 家`);
         }
       } catch (err) {
         showToast("导入失败：请确认选择的是有效的食单 JSON 备份文件");
@@ -1650,4 +2088,5 @@
   bindEvents();
   setupPwaExperience();
   renderAll();
+  CloudSync.init();
 })();
