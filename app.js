@@ -1,0 +1,1653 @@
+/**
+ * 食单 · 美食收藏攻略与今日吃什么
+ * 纯原生零依赖实现（兼容 file:// 双击直接打开与现代移动端浏览器）
+ */
+(function () {
+  "use strict";
+
+  /* ========================================================================
+     1. 常量配置与分类枚举
+     ======================================================================== */
+  const STORAGE_KEY = "food_guide_v1";
+
+  const CUISINES = [
+    { name: "中餐炒菜", icon: "🥢" },
+    { name: "面食粉面", icon: "🍜" },
+    { name: "火锅烤肉", icon: "🍲" },
+    { name: "日韩料理", icon: "🍣" },
+    { name: "西餐轻食", icon: "🥗" },
+    { name: "小吃快餐", icon: "🥟" },
+    { name: "饮品甜点", icon: "🧋" },
+    { name: "其他风味", icon: "🍽️" }
+  ];
+
+  const CUISINE_ICON_MAP = Object.fromEntries(CUISINES.map((c) => [c.name, c.icon]));
+
+  const SCENES = ["早餐", "午餐", "晚餐", "宵夜", "一人食", "聚餐", "堂食", "外卖"];
+
+  const STATUS_META = {
+    wishlist: { label: "种草", cls: "status-wishlist" },
+    favorite: { label: "常去", cls: "status-favorite" },
+    avoid: { label: "避雷", cls: "status-avoid" }
+  };
+
+  /* ========================================================================
+     2. 工具函数（日期、转义、文本解析）
+     ======================================================================== */
+
+  /** 获取本地时区日期字符串（YYYY-MM-DD），避免 UTC 跨天误差 */
+  function getLocalDateStr(offsetDays = 0) {
+    const d = new Date();
+    d.setHours(12, 0, 0, 0);
+    d.setDate(d.getDate() + offsetDays);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+
+  /** 计算目标日期距今的自然日天数差（今天=0，昨天=1，无效日期返回 null） */
+  function getDaysSince(dateStr) {
+    if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+    const [y, m, d] = dateStr.split("-").map(Number);
+    const target = new Date(y, m - 1, d, 12, 0, 0, 0);
+    const today = new Date();
+    today.setHours(12, 0, 0, 0);
+    const diffMs = today.getTime() - target.getTime();
+    return Math.round(diffMs / 86400000);
+  }
+
+  /** 判断是否属于“近 3 天吃过”（今天、昨天、前天，即差值 0 / 1 / 2） */
+  function isEatenRecently(dateStr, days = 3) {
+    const diff = getDaysSince(dateStr);
+    return diff !== null && diff >= 0 && diff < days;
+  }
+
+  /** 将上次打卡日期格式化为友好文案 */
+  function formatLastEaten(dateStr) {
+    const diff = getDaysSince(dateStr);
+    if (diff === null) return "";
+    if (diff <= 0) return "今天吃过";
+    if (diff === 1) return "昨天吃过";
+    if (diff === 2) return "前天吃过";
+    if (diff < 30) return `${diff} 天前`;
+    return dateStr;
+  }
+
+  /** HTML 特殊字符转义，防止注入风险 */
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  /** 生成轻量唯一 ID */
+  function generateId() {
+    return `fg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+
+  /** 将必点菜输入字符串解析为去重标签数组 */
+  function parseDishesInput(raw) {
+    if (!raw || typeof raw !== "string") return [];
+    const tokens = raw
+      .split(/[、,，/;\n\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return Array.from(new Set(tokens)).slice(0, 12);
+  }
+
+  /** 渲染星级 HTML */
+  function renderStarsHtml(rating) {
+    const num = Number(rating) || 0;
+    if (num <= 0) {
+      return '<span class="stars-empty">未评分</span>';
+    }
+    const filled = "★".repeat(num);
+    const empty = "☆".repeat(5 - num);
+    return `<span class="stars-inline" aria-label="${num} 星">${filled}${empty}</span>`;
+  }
+
+  /* ========================================================================
+     3. 内置 6 条精选示例数据（首次打开自动写入）
+     ======================================================================== */
+  function buildSampleItems() {
+    const now = Date.now();
+    return [
+      {
+        id: "fg_sample_01",
+        name: "阿明潮汕牛肉火锅",
+        cuisine: "火锅烤肉",
+        scenes: ["晚餐", "聚餐", "堂食"],
+        budget: 95,
+        location: "静安寺商圈 · 步行 10 分钟",
+        status: "favorite",
+        rating: 5,
+        dishes: ["吊龙伴", "匙柄", "沙茶蘸料"],
+        note: "晚 6 点前到店基本不排队，现切吊龙涮 8 秒最嫩。",
+        visitCount: 4,
+        lastEatenAt: getLocalDateStr(-5),
+        isSample: true,
+        createdAt: now - 60000,
+        updatedAt: now - 60000
+      },
+      {
+        id: "fg_sample_02",
+        name: "老街葱油拌面铺",
+        cuisine: "面食粉面",
+        scenes: ["早餐", "午餐", "一人食", "堂食", "外卖"],
+        budget: 28,
+        location: "公司楼下巷口",
+        status: "favorite",
+        rating: 4,
+        dishes: ["招牌葱油拌面", "溏心荷包蛋", "炸大排"],
+        note: "出餐极快的工作日救星，外卖记得备注葱油分装。",
+        visitCount: 7,
+        lastEatenAt: getLocalDateStr(-1), // 昨天吃过，便于体验「避开近 3 天」
+        isSample: true,
+        createdAt: now - 50000,
+        updatedAt: now - 50000
+      },
+      {
+        id: "fg_sample_03",
+        name: "山丘手作日式咖喱",
+        cuisine: "日韩料理",
+        scenes: ["午餐", "晚餐", "一人食", "堂食"],
+        budget: 58,
+        location: "愚园路小巷",
+        status: "wishlist",
+        rating: 0,
+        dishes: ["炸猪排滑蛋咖喱", "芝士可乐饼"],
+        note: "朋友强烈安利的社区小馆，据说厚切猪排外酥里嫩。",
+        visitCount: 0,
+        lastEatenAt: null,
+        isSample: true,
+        createdAt: now - 40000,
+        updatedAt: now - 40000
+      },
+      {
+        id: "fg_sample_04",
+        name: "绿野能量轻食碗",
+        cuisine: "西餐轻食",
+        scenes: ["午餐", "一人食", "外卖"],
+        budget: 42,
+        location: "外卖 · 约 30 分钟达",
+        status: "favorite",
+        rating: 4,
+        dishes: ["炙烤鸡胸藜麦碗", "油醋汁另装", "烤南瓜"],
+        note: "想吃清爽一点时的首选，食材新鲜份量扎实。",
+        visitCount: 5,
+        lastEatenAt: getLocalDateStr(-6),
+        isSample: true,
+        createdAt: now - 30000,
+        updatedAt: now - 30000
+      },
+      {
+        id: "fg_sample_05",
+        name: "烟火炭烤研究所",
+        cuisine: "小吃快餐",
+        scenes: ["晚餐", "宵夜", "聚餐", "堂食", "外卖"],
+        budget: 78,
+        location: "夜市步行街南口",
+        status: "wishlist",
+        rating: 5,
+        dishes: ["焦香五花肉", "蒜蓉烤茄子", "冰杨梅汁"],
+        note: "周末加班或看球必冲的宵夜备选，微辣刚好。",
+        visitCount: 0,
+        lastEatenAt: null,
+        isSample: true,
+        createdAt: now - 20000,
+        updatedAt: now - 20000
+      },
+      {
+        id: "fg_sample_06",
+        name: "某网红排队创意菜",
+        cuisine: "中餐炒菜",
+        scenes: ["晚餐", "聚餐", "堂食"],
+        budget: 135,
+        location: "中心商场三楼",
+        status: "avoid",
+        rating: 2,
+        dishes: [],
+        note: "排队一小时且口味偏咸，份量偏小性价比一般，已拉黑。",
+        visitCount: 1,
+        lastEatenAt: getLocalDateStr(-14),
+        isSample: true,
+        createdAt: now - 10000,
+        updatedAt: now - 10000
+      }
+    ];
+  }
+
+  /* ========================================================================
+     4. 本地存储层与数据清洗校验
+     ======================================================================== */
+  function sanitizeItem(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const name = String(raw.name ?? "").trim().slice(0, 40);
+    if (!name) return null;
+
+    const cuisine = CUISINE_ICON_MAP[raw.cuisine] ? raw.cuisine : "其他风味";
+    const status = STATUS_META[raw.status] ? raw.status : "wishlist";
+    const ratingNum = Number(raw.rating);
+    const rating = Number.isFinite(ratingNum) ? Math.max(0, Math.min(5, Math.round(ratingNum))) : 0;
+
+    const budgetNum = Number(raw.budget);
+    const budget =
+      raw.budget !== "" && raw.budget !== null && raw.budget !== undefined && Number.isFinite(budgetNum) && budgetNum > 0
+        ? Math.min(9999, Math.round(budgetNum))
+        : null;
+
+    const scenes = Array.isArray(raw.scenes)
+      ? Array.from(new Set(raw.scenes.filter((s) => SCENES.includes(s))))
+      : [];
+
+    const dishes = Array.isArray(raw.dishes)
+      ? Array.from(new Set(raw.dishes.map((d) => String(d).trim()).filter(Boolean))).slice(0, 12)
+      : parseDishesInput(String(raw.dishes ?? ""));
+
+    const visitNum = Number(raw.visitCount);
+    const visitCount = Number.isFinite(visitNum) && visitNum >= 0 ? Math.round(visitNum) : 0;
+
+    const lastEatenAt =
+      typeof raw.lastEatenAt === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.lastEatenAt)
+        ? raw.lastEatenAt
+        : null;
+
+    const now = Date.now();
+    return {
+      id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : generateId(),
+      name,
+      cuisine,
+      scenes,
+      budget,
+      location: String(raw.location ?? "").trim().slice(0, 40),
+      status,
+      rating,
+      dishes,
+      note: String(raw.note ?? "").trim().slice(0, 200),
+      visitCount,
+      lastEatenAt,
+      isSample: Boolean(raw.isSample),
+      createdAt: Number.isFinite(Number(raw.createdAt)) ? Number(raw.createdAt) : now,
+      updatedAt: Number.isFinite(Number(raw.updatedAt)) ? Number(raw.updatedAt) : now
+    };
+  }
+
+  function loadStore() {
+    try {
+      const text = window.localStorage.getItem(STORAGE_KEY);
+      if (!text) {
+        const initial = {
+          initialized: true,
+          todayDecision: null,
+          items: buildSampleItems()
+        };
+        saveStore(initial);
+        return initial;
+      }
+      const parsed = JSON.parse(text);
+      if (parsed && Array.isArray(parsed.items)) {
+        return {
+          initialized: true,
+          todayDecision: parsed.todayDecision || null,
+          items: parsed.items.map(sanitizeItem).filter(Boolean)
+        };
+      }
+    } catch (err) {
+      console.warn("读取本地食单数据失败，已回退至初始示例：", err);
+    }
+    return {
+      initialized: true,
+      todayDecision: null,
+      items: buildSampleItems()
+    };
+  }
+
+  function saveStore(storeData) {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(storeData));
+    } catch (err) {
+      console.warn("写入 localStorage 失败：", err);
+      showToast("本地存储空间不足或被浏览器限制，请先导出 JSON 备份");
+    }
+  }
+
+  /* ========================================================================
+     5. 应用状态管理
+     ======================================================================== */
+  const store = loadStore();
+
+  const state = {
+    activeView: "picker", // picker | library
+    picker: {
+      scenes: new Set(),
+      cuisine: "all",
+      budget: "all",
+      statusScope: "playable", // playable | favorite | wishlist
+      avoidRecent: true,
+      isRolling: false,
+      resultId: null, // 当前揭晓卡片对应的店铺 ID
+      resultCheckedInJustNow: false,
+      sessionSeenIds: new Set(),
+      rollTimer: null
+    },
+    library: {
+      query: "",
+      status: "all", // all | wishlist | favorite | avoid
+      cuisine: "all",
+      sort: "updated" // updated | rating | visits | budget_asc
+    },
+    editor: {
+      mode: "create", // create | edit
+      editingId: null,
+      status: "wishlist",
+      rating: 0,
+      cuisine: CUISINES[0].name,
+      scenes: new Set()
+    },
+    toastTimer: null
+  };
+
+  /* ========================================================================
+     6. DOM 元素缓存
+     ======================================================================== */
+  const dom = {
+    viewPicker: document.getElementById("view-picker"),
+    viewLibrary: document.getElementById("view-library"),
+    navButtons: document.querySelectorAll("[data-view]"),
+    desktopLibraryCount: document.getElementById("desktop-library-count"),
+    mobileLibraryCount: document.getElementById("mobile-library-count"),
+
+    // 视图一：今日吃什么
+    pickerPoolSummary: document.getElementById("picker-pool-summary"),
+    todayPickedBanner: document.getElementById("today-picked-banner"),
+    pickerSceneChips: document.getElementById("picker-scene-chips"),
+    pickerResetBtn: document.getElementById("picker-reset-btn"),
+    pickerCuisineSelect: document.getElementById("picker-cuisine-select"),
+    pickerBudgetSelect: document.getElementById("picker-budget-select"),
+    pickerStatusSelect: document.getElementById("picker-status-select"),
+    pickerAvoidRecent: document.getElementById("picker-avoid-recent"),
+    slotStage: document.getElementById("slot-stage"),
+
+    // 视图二：美食攻略库
+    sampleBanner: document.getElementById("sample-banner"),
+    sampleBannerCopy: document.getElementById("sample-banner-copy"),
+    clearSamplesBannerBtn: document.getElementById("clear-samples-banner-btn"),
+    librarySearchInput: document.getElementById("library-search-input"),
+    librarySearchClear: document.getElementById("library-search-clear"),
+    libraryStatusTabs: document.getElementById("library-status-tabs"),
+    libraryCuisineSelect: document.getElementById("library-cuisine-select"),
+    librarySortSelect: document.getElementById("library-sort-select"),
+    libraryGrid: document.getElementById("library-grid"),
+
+    // 抽屉编辑表单
+    openEditorFab: document.getElementById("open-editor-fab"),
+    editorModal: document.getElementById("editor-modal"),
+    editorModalTitle: document.getElementById("editor-modal-title"),
+    editorCloseBtn: document.getElementById("editor-close-btn"),
+    editorCancelBtn: document.getElementById("editor-cancel-btn"),
+    editorSubmitBtn: document.getElementById("editor-submit-btn"),
+    foodForm: document.getElementById("food-form"),
+    fieldId: document.getElementById("field-id"),
+    fieldName: document.getElementById("field-name"),
+    fieldNameError: document.getElementById("field-name-error"),
+    fieldStatusGroup: document.getElementById("field-status-group"),
+    fieldRatingPicker: document.getElementById("field-rating-picker"),
+    ratingTextHint: document.getElementById("rating-text-hint"),
+    fieldCuisineGrid: document.getElementById("field-cuisine-grid"),
+    fieldScenesWrap: document.getElementById("field-scenes-wrap"),
+    fieldBudget: document.getElementById("field-budget"),
+    fieldLocation: document.getElementById("field-location"),
+    fieldDishes: document.getElementById("field-dishes"),
+    fieldDishesPreview: document.getElementById("field-dishes-preview"),
+    fieldNote: document.getElementById("field-note"),
+
+    // 数据管理弹窗
+    openBackupBtn: document.getElementById("open-backup-btn"),
+    backupModal: document.getElementById("backup-modal"),
+    backupCloseBtn: document.getElementById("backup-close-btn"),
+    backupStatsText: document.getElementById("backup-stats-text"),
+    exportJsonBtn: document.getElementById("export-json-btn"),
+    importJsonInput: document.getElementById("import-json-input"),
+    restoreSamplesBtn: document.getElementById("restore-samples-btn"),
+    clearSamplesModalBtn: document.getElementById("clear-samples-modal-btn"),
+
+    // Toast 与 iPhone 主屏幕安装引导
+    toastContainer: document.getElementById("toast-container"),
+    iosInstallBanner: document.getElementById("ios-install-banner"),
+    iosInstallDismiss: document.getElementById("ios-install-dismiss")
+  };
+
+  /* ========================================================================
+     7. 轻量 Toast 通知（支持动作按钮，如「转为常去」「撤销删除」）
+     ======================================================================== */
+  function showToast(message, options = {}) {
+    if (state.toastTimer) {
+      clearTimeout(state.toastTimer);
+      state.toastTimer = null;
+    }
+    dom.toastContainer.innerHTML = "";
+
+    const item = document.createElement("div");
+    item.className = "toast-item";
+
+    const textSpan = document.createElement("span");
+    textSpan.textContent = message;
+    item.appendChild(textSpan);
+
+    if (options.actionLabel && typeof options.onAction === "function") {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "toast-action-btn";
+      btn.textContent = options.actionLabel;
+      btn.addEventListener("click", () => {
+        clearTimeout(state.toastTimer);
+        dom.toastContainer.innerHTML = "";
+        options.onAction();
+      });
+      item.appendChild(btn);
+    }
+
+    dom.toastContainer.appendChild(item);
+
+    const duration = options.duration || (options.actionLabel ? 5200 : 2800);
+    state.toastTimer = setTimeout(() => {
+      dom.toastContainer.innerHTML = "";
+    }, duration);
+  }
+
+  /* ========================================================================
+     8. 抽签候选池计算与老虎机引擎
+     ======================================================================== */
+  function matchesBudget(budget, rangeKey) {
+    if (rangeKey === "all") return true;
+    if (budget === null || budget === undefined) return false;
+    if (rangeKey === "low") return budget <= 30;
+    if (rangeKey === "mid") return budget >= 31 && budget <= 80;
+    if (rangeKey === "high") return budget >= 81 && budget <= 150;
+    if (rangeKey === "premium") return budget > 150;
+    return true;
+  }
+
+  /** 根据当前筛选条件计算候选池（始终排除避雷项） */
+  function getPickerCandidates(overrideIgnoreRecent = false) {
+    const { scenes, cuisine, budget, statusScope, avoidRecent } = state.picker;
+    return store.items.filter((item) => {
+      // 避雷项天然不参与「今日吃什么」
+      if (item.status === "avoid") return false;
+      if (statusScope === "favorite" && item.status !== "favorite") return false;
+      if (statusScope === "wishlist" && item.status !== "wishlist") return false;
+      if (cuisine !== "all" && item.cuisine !== cuisine) return false;
+      if (!matchesBudget(item.budget, budget)) return false;
+
+      if (scenes.size > 0) {
+        const hit = item.scenes.some((s) => scenes.has(s));
+        if (!hit) return false;
+      }
+
+      if (avoidRecent && !overrideIgnoreRecent && isEatenRecently(item.lastEatenAt, 3)) {
+        return false;
+      }
+
+      return true;
+    });
+  }
+
+  function hasActivePickerFilters() {
+    const p = state.picker;
+    return p.scenes.size > 0 || p.cuisine !== "all" || p.budget !== "all" || p.statusScope !== "playable";
+  }
+
+  function cancelSlotRoll() {
+    if (state.picker.rollTimer) {
+      clearTimeout(state.picker.rollTimer);
+      state.picker.rollTimer = null;
+    }
+    state.picker.isRolling = false;
+  }
+
+  /** 执行老虎机式减速滚动并揭晓一家店铺 */
+  function startSlotRoll() {
+    if (state.picker.isRolling) return;
+    const candidates = getPickerCandidates();
+    if (candidates.length === 0) {
+      state.picker.resultId = null;
+      renderSlotStage();
+      return;
+    }
+
+    // 优先抽取本轮未出现过的候选，避免连续抽到同一家
+    const currentId = state.picker.resultId;
+    let pool = candidates.filter((item) => !state.picker.sessionSeenIds.has(item.id));
+    if (pool.length === 0) {
+      state.picker.sessionSeenIds.clear();
+      pool = candidates.length > 1 ? candidates.filter((item) => item.id !== currentId) : candidates;
+    }
+
+    const winner = pool[Math.floor(Math.random() * pool.length)];
+    state.picker.sessionSeenIds.add(winner.id);
+    state.picker.resultCheckedInJustNow = false;
+
+    const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (prefersReducedMotion) {
+      state.picker.resultId = winner.id;
+      renderSlotStage();
+      return;
+    }
+
+    state.picker.isRolling = true;
+    const intervals = candidates.length === 1
+      ? [70, 95, 130, 175]
+      : [45, 50, 55, 62, 70, 80, 92, 108, 126, 148, 175, 210];
+
+    let step = 0;
+
+    function tick() {
+      if (!state.picker.isRolling) return;
+
+      if (step < intervals.length) {
+        const preview = candidates[(step + Math.floor(Math.random() * candidates.length)) % candidates.length];
+        renderSlotRollingFrame(preview);
+        const delay = intervals[step];
+        step += 1;
+        state.picker.rollTimer = setTimeout(tick, delay);
+      } else {
+        state.picker.isRolling = false;
+        state.picker.rollTimer = null;
+        state.picker.resultId = winner.id;
+        renderSlotStage();
+      }
+    }
+
+    tick();
+  }
+
+  function renderSlotRollingFrame(item) {
+    const icon = CUISINE_ICON_MAP[item.cuisine] || "🍽️";
+    const metaParts = [item.cuisine];
+    if (item.budget) metaParts.push(`人均 ¥${item.budget}`);
+    if (item.location) metaParts.push(item.location);
+
+    dom.slotStage.innerHTML = `
+      <div class="slot-rolling">
+        <span class="slot-rolling-label">正在为你挑选今日好味…</span>
+        <div class="slot-window">
+          <div class="slot-reel-item">
+            <span class="slot-reel-icon" aria-hidden="true">${icon}</span>
+            <span class="slot-reel-name">${escapeHtml(item.name)}</span>
+            <span class="slot-reel-meta">${escapeHtml(metaParts.join(" · "))}</span>
+          </div>
+        </div>
+        <button type="button" class="btn btn-primary btn-lg" disabled>挑选中…</button>
+      </div>
+    `;
+  }
+
+  /** 渲染老虎机舞台（待抽 / 揭晓结果 / 空候选态） */
+  function renderSlotStage() {
+    if (state.picker.isRolling) return;
+
+    const candidates = getPickerCandidates();
+    const candidatesIgnoringRecent = getPickerCandidates(true);
+    const hiddenByRecentCount = Math.max(0, candidatesIgnoringRecent.length - candidates.length);
+    const playableTotal = store.items.filter((i) => i.status !== "avoid").length;
+
+    // 更新顶部候选统计文案
+    if (playableTotal === 0) {
+      dom.pickerPoolSummary.textContent = "目前还没有可抽选的美食，先点击右下角「记一家」吧";
+    } else if (hiddenByRecentCount > 0) {
+      dom.pickerPoolSummary.textContent = `当前条件匹配 ${candidates.length} 家（已避开近 3 天吃过的 ${hiddenByRecentCount} 家）`;
+    } else {
+      dom.pickerPoolSummary.textContent = `当前条件匹配 ${candidates.length} 家可吃美食`;
+    }
+
+    // 控制重置筛选按钮显示
+    dom.pickerResetBtn.classList.toggle("is-hidden", !hasActivePickerFilters());
+
+    // 更新今日已定横幅
+    const todayStr = getLocalDateStr(0);
+    if (store.todayDecision && store.todayDecision.date === todayStr) {
+      dom.todayPickedBanner.textContent = `今日已定 · ${store.todayDecision.name}`;
+      dom.todayPickedBanner.classList.remove("is-hidden");
+    } else {
+      dom.todayPickedBanner.classList.add("is-hidden");
+    }
+
+    // 优先展示已揭晓的结果卡片（若该店铺仍在库中且不是避雷）
+    const activeResult = state.picker.resultId
+      ? store.items.find((i) => i.id === state.picker.resultId && i.status !== "avoid")
+      : null;
+
+    if (activeResult) {
+      const icon = CUISINE_ICON_MAP[activeResult.cuisine] || "🍽️";
+      const statusInfo = STATUS_META[activeResult.status];
+      const budgetHtml = activeResult.budget
+        ? `<span class="budget-text">人均 ¥${activeResult.budget}</span>`
+        : "<span>人均未填</span>";
+      const locationHtml = activeResult.location
+        ? `<span class="meta-dot">·</span><span>${escapeHtml(activeResult.location)}</span>`
+        : "";
+      const scenesHtml = activeResult.scenes.length
+        ? `<div class="tag-row">${activeResult.scenes.map((s) => `<span class="mini-tag">${escapeHtml(s)}</span>`).join("")}</div>`
+        : "";
+      const dishesHtml = activeResult.dishes.length
+        ? `<div class="dishes-block"><span class="dishes-label">必点</span>${activeResult.dishes
+            .map((d) => `<span class="dish-pill">${escapeHtml(d)}</span>`)
+            .join("")}</div>`
+        : "";
+      const noteHtml = activeResult.note
+        ? `<p class="note-callout">${escapeHtml(activeResult.note)}</p>`
+        : "";
+      const visitText =
+        activeResult.visitCount > 0
+          ? `已吃过 ${activeResult.visitCount} 次${activeResult.lastEatenAt ? ` · ${formatLastEaten(activeResult.lastEatenAt)}` : ""}`
+          : "还没去过，趁今天去拔草吧";
+
+      const onlyOneNote = candidates.length <= 1 ? " · 当前条件仅此一家" : "";
+      const checkInBtnLabel = state.picker.resultCheckedInJustNow ? "今日已打卡 ✓" : "就吃这家（打卡）";
+
+      dom.slotStage.innerHTML = `
+        <div class="slot-result">
+          <div class="result-kicker-row">
+            <span class="result-kicker">✨ 今日推荐揭晓${onlyOneNote}</span>
+            <button type="button" class="text-link-btn" data-picker-edit="${escapeHtml(activeResult.id)}">编辑信息</button>
+          </div>
+
+          <div class="result-header">
+            <div class="cuisine-avatar" aria-hidden="true">${icon}</div>
+            <div class="result-title-group">
+              <div class="result-title-line">
+                <h3 class="result-name">${escapeHtml(activeResult.name)}</h3>
+                <span class="status-badge ${statusInfo.cls}">${statusInfo.label}</span>
+              </div>
+              <div class="meta-inline-row">
+                ${renderStarsHtml(activeResult.rating)}
+                <span class="meta-dot">·</span>
+                <span>${escapeHtml(activeResult.cuisine)}</span>
+                <span class="meta-dot">·</span>
+                ${budgetHtml}
+                ${locationHtml}
+              </div>
+            </div>
+          </div>
+
+          ${scenesHtml}
+          ${dishesHtml}
+          ${noteHtml}
+
+          <div class="result-footer">
+            <span class="visit-stat">${escapeHtml(visitText)}</span>
+            <div class="result-actions">
+              <button type="button" class="btn btn-secondary" id="slot-reroll-btn" ${candidates.length === 0 ? "disabled" : ""}>
+                换一家
+              </button>
+              <button type="button" class="btn btn-primary" id="slot-checkin-btn" data-checkin-id="${escapeHtml(activeResult.id)}">
+                ${checkInBtnLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    // 空候选态处理
+    if (candidates.length === 0) {
+      let emptyTitle = "当前条件下没有可选的店";
+      let emptySub = "可以放宽筛选条件，或添加一家新店到攻略库。";
+      let extraActionHtml = "";
+
+      if (playableTotal === 0) {
+        emptyTitle = "你的食单还是空的";
+        emptySub = "先记下几家想吃的餐厅或常点外卖，就能帮你决定今天吃什么。";
+        extraActionHtml = `<button type="button" class="btn btn-primary" id="slot-add-first-btn">+ 记下第一家</button>`;
+      } else if (hiddenByRecentCount > 0) {
+        emptyTitle = `符合条件的 ${hiddenByRecentCount} 家最近 3 天都吃过啦`;
+        emptySub = "想重温熟店的话，可以临时关闭「避开近 3 天吃过的」开关。";
+        extraActionHtml = `<button type="button" class="btn btn-primary" id="slot-include-recent-btn">包含近 3 天吃过的</button>`;
+      }
+
+      const resetHtml = hasActivePickerFilters()
+        ? `<button type="button" class="btn btn-secondary" id="slot-empty-reset-btn">重置筛选条件</button>`
+        : "";
+
+      dom.slotStage.innerHTML = `
+        <div class="slot-empty">
+          <div class="slot-emblem-row" aria-hidden="true">🍽️</div>
+          <h3 class="slot-idle-title">${escapeHtml(emptyTitle)}</h3>
+          <p class="slot-idle-sub">${escapeHtml(emptySub)}</p>
+          <div class="slot-empty-actions">
+            ${extraActionHtml}
+            ${resetHtml}
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    // 待抽初始态
+    const sampleIcons = Array.from(new Set(candidates.map((c) => CUISINE_ICON_MAP[c.cuisine] || "🍽️"))).slice(0, 5);
+    dom.slotStage.innerHTML = `
+      <div class="slot-idle">
+        <div class="slot-emblem-row" aria-hidden="true">${sampleIcons.join(" ")}</div>
+        <h3 class="slot-idle-title">今天吃点什么好？</h3>
+        <p class="slot-idle-sub">
+          已为你准备好 <strong>${candidates.length}</strong> 家候选好味道，点一下交给命运揭晓。
+        </p>
+        <button type="button" class="btn btn-primary btn-lg" id="slot-start-btn">
+          帮我挑一家
+        </button>
+      </div>
+    `;
+  }
+
+  /* ========================================================================
+     9. 打卡与状态联动处理
+     ======================================================================== */
+  function handleCheckIn(id, fromPicker = false) {
+    const item = store.items.find((i) => i.id === id);
+    if (!item) return;
+
+    const wasWishlist = item.status === "wishlist";
+    const todayStr = getLocalDateStr(0);
+
+    item.visitCount = (item.visitCount || 0) + 1;
+    item.lastEatenAt = todayStr;
+    item.updatedAt = Date.now();
+
+    store.todayDecision = {
+      date: todayStr,
+      id: item.id,
+      name: item.name
+    };
+
+    if (fromPicker) {
+      state.picker.resultCheckedInJustNow = true;
+    }
+
+    saveStore(store);
+    renderAll();
+
+    if (wasWishlist) {
+      showToast(`已打卡「${item.name}」！好吃的话要顺手转为「常去」吗？`, {
+        actionLabel: "转为常去",
+        onAction: () => {
+          const target = store.items.find((i) => i.id === id);
+          if (!target) return;
+          target.status = "favorite";
+          target.updatedAt = Date.now();
+          saveStore(store);
+          renderAll();
+          showToast(`「${target.name}」已转为「常去」✓`);
+        }
+      });
+    } else {
+      showToast(`已打卡「${item.name}」，第 ${item.visitCount} 次光顾，祝用餐愉快！`);
+    }
+  }
+
+  /* ========================================================================
+     10. 视图二：美食攻略库渲染与筛选排序
+     ======================================================================== */
+  function getFilteredLibraryItems() {
+    const { query, status, cuisine, sort } = state.library;
+    const kw = query.trim().toLowerCase();
+
+    const list = store.items.filter((item) => {
+      if (status !== "all" && item.status !== status) return false;
+      if (cuisine !== "all" && item.cuisine !== cuisine) return false;
+
+      if (kw) {
+        const haystack = [
+          item.name,
+          item.cuisine,
+          item.location,
+          item.note,
+          ...item.dishes,
+          ...item.scenes
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!haystack.includes(kw)) return false;
+      }
+      return true;
+    });
+
+    list.sort((a, b) => {
+      if (sort === "rating") {
+        return (b.rating || 0) - (a.rating || 0) || b.updatedAt - a.updatedAt;
+      }
+      if (sort === "visits") {
+        return (b.visitCount || 0) - (a.visitCount || 0) || b.updatedAt - a.updatedAt;
+      }
+      if (sort === "budget_asc") {
+        const ba = a.budget ?? Number.MAX_SAFE_INTEGER;
+        const bb = b.budget ?? Number.MAX_SAFE_INTEGER;
+        return ba - bb || b.updatedAt - a.updatedAt;
+      }
+      return b.updatedAt - a.updatedAt;
+    });
+
+    return list;
+  }
+
+  function renderLibraryStatusTabs() {
+    const counts = {
+      all: store.items.length,
+      wishlist: store.items.filter((i) => i.status === "wishlist").length,
+      favorite: store.items.filter((i) => i.status === "favorite").length,
+      avoid: store.items.filter((i) => i.status === "avoid").length
+    };
+
+    const tabs = [
+      { key: "all", label: "全部" },
+      { key: "wishlist", label: "种草" },
+      { key: "favorite", label: "常去" },
+      { key: "avoid", label: "避雷" }
+    ];
+
+    dom.libraryStatusTabs.innerHTML = tabs
+      .map((tab) => {
+        const active = state.library.status === tab.key ? "is-active" : "";
+        return `
+          <button type="button" class="status-tab ${active}" data-lib-status="${tab.key}" role="tab" aria-selected="${state.library.status === tab.key}">
+            <span>${tab.label}</span>
+            <span class="status-tab-count">${counts[tab.key]}</span>
+          </button>
+        `;
+      })
+      .join("");
+  }
+
+  function renderLibrary() {
+    renderLibraryStatusTabs();
+
+    // 更新示例提示条
+    const sampleCount = store.items.filter((i) => i.isSample).length;
+    if (sampleCount > 0) {
+      dom.sampleBannerCopy.textContent = `当前包含 ${sampleCount} 条内置示例美食，熟悉后可一键清空（不影响你的自建记录）`;
+      dom.sampleBanner.classList.remove("is-hidden");
+    } else {
+      dom.sampleBanner.classList.add("is-hidden");
+    }
+
+    // 搜索清空按钮显隐
+    dom.librarySearchClear.classList.toggle("is-hidden", !state.library.query.trim());
+
+    const items = getFilteredLibraryItems();
+
+    if (items.length === 0) {
+      const hasFilter =
+        state.library.query.trim() !== "" ||
+        state.library.status !== "all" ||
+        state.library.cuisine !== "all";
+
+      dom.libraryGrid.innerHTML = `
+        <div class="library-empty">
+          <div class="library-empty-icon" aria-hidden="true">${hasFilter ? "🔍" : "📖"}</div>
+          <h3>${hasFilter ? "没有找到匹配的美食记录" : "攻略库还是空的"}</h3>
+          <p>${hasFilter ? "换个关键词或放宽筛选条件试试看" : "点一下右下角的「+ 记一家」，开始记录你的私藏美味"}</p>
+          ${
+            hasFilter
+              ? '<button type="button" class="btn btn-secondary btn-sm" id="lib-reset-filter-btn">清空筛选条件</button>'
+              : '<button type="button" class="btn btn-primary btn-sm" id="lib-add-first-btn">+ 记下第一家</button>'
+          }
+        </div>
+      `;
+      return;
+    }
+
+    dom.libraryGrid.innerHTML = items
+      .map((item) => {
+        const icon = CUISINE_ICON_MAP[item.cuisine] || "🍽️";
+        const statusInfo = STATUS_META[item.status];
+        const avoidCls = item.status === "avoid" ? "is-avoid" : "";
+        const sampleTag = item.isSample ? '<span class="sample-tag">示例</span>' : "";
+        const budgetText = item.budget ? `<span class="budget-text">人均 ¥${item.budget}</span>` : "<span>人均未填</span>";
+        const locHtml = item.location
+          ? `<span class="meta-dot">·</span><span>${escapeHtml(item.location)}</span>`
+          : "";
+
+        const scenesHtml = item.scenes.length
+          ? `<div class="tag-row">${item.scenes.map((s) => `<span class="mini-tag">${escapeHtml(s)}</span>`).join("")}</div>`
+          : "";
+
+        const dishesHtml = item.dishes.length
+          ? `<div class="dishes-block"><span class="dishes-label">必点</span>${item.dishes
+              .map((d) => `<span class="dish-pill">${escapeHtml(d)}</span>`)
+              .join("")}</div>`
+          : "";
+
+        const noteHtml = item.note ? `<p class="card-note">${escapeHtml(item.note)}</p>` : "";
+
+        let visitMeta = "未打卡";
+        if (item.status === "avoid") {
+          visitMeta = "抽签时自动排除";
+        } else if (item.visitCount > 0) {
+          const lastText = item.lastEatenAt ? ` · ${formatLastEaten(item.lastEatenAt)}` : "";
+          visitMeta = `吃过 ${item.visitCount} 次${lastText}`;
+        }
+
+        const checkInBtnHtml =
+          item.status !== "avoid"
+            ? `<button type="button" class="card-action-btn is-checkin" data-card-checkin="${escapeHtml(item.id)}">打卡</button>`
+            : "";
+
+        return `
+          <article class="food-card ${avoidCls}">
+            <div class="card-head">
+              <div class="cuisine-avatar cuisine-avatar-sm" aria-hidden="true">${icon}</div>
+              <div class="card-title-wrap">
+                <div class="card-title-top">
+                  <h3 class="card-name">${escapeHtml(item.name)}${sampleTag}</h3>
+                  <span class="status-badge ${statusInfo.cls}">${statusInfo.label}</span>
+                </div>
+                <div class="meta-inline-row">
+                  ${renderStarsHtml(item.rating)}
+                  <span class="meta-dot">·</span>
+                  ${budgetText}
+                  ${locHtml}
+                </div>
+              </div>
+            </div>
+
+            ${scenesHtml}
+            ${dishesHtml}
+            ${noteHtml}
+
+            <div class="card-footer">
+              <span class="card-visit-meta">${escapeHtml(visitMeta)}</span>
+              <div class="card-actions">
+                ${checkInBtnHtml}
+                <button type="button" class="card-action-btn" data-card-edit="${escapeHtml(item.id)}">编辑</button>
+                <button type="button" class="card-action-btn is-delete" data-card-delete="${escapeHtml(item.id)}">删除</button>
+              </div>
+            </div>
+          </article>
+        `;
+      })
+      .join("");
+  }
+
+  /* ========================================================================
+     11. 新增 / 编辑抽屉表单逻辑
+     ======================================================================== */
+  function renderEditorCuisineGrid() {
+    dom.fieldCuisineGrid.innerHTML = CUISINES.map((c) => {
+      const active = state.editor.cuisine === c.name ? "is-active" : "";
+      return `
+        <button type="button" class="cuisine-option ${active}" data-cuisine-opt="${escapeHtml(c.name)}" role="radio" aria-checked="${state.editor.cuisine === c.name}">
+          <span class="cuisine-option-icon" aria-hidden="true">${c.icon}</span>
+          <span>${escapeHtml(c.name)}</span>
+        </button>
+      `;
+    }).join("");
+  }
+
+  function renderEditorScenes() {
+    dom.fieldScenesWrap.innerHTML = SCENES.map((scene) => {
+      const active = state.editor.scenes.has(scene) ? "is-active" : "";
+      return `<button type="button" class="chip-btn ${active}" data-editor-scene="${escapeHtml(scene)}" aria-pressed="${state.editor.scenes.has(scene)}">${escapeHtml(scene)}</button>`;
+    }).join("");
+  }
+
+  function renderEditorStars() {
+    const rating = state.editor.rating;
+    dom.ratingTextHint.textContent = rating > 0 ? `${rating} 星（再点可清除）` : "未评分";
+    dom.fieldRatingPicker.querySelectorAll(".star-btn").forEach((btn) => {
+      const star = Number(btn.dataset.star);
+      btn.classList.toggle("is-filled", star <= rating);
+    });
+  }
+
+  function renderEditorStatusButtons() {
+    dom.fieldStatusGroup.querySelectorAll(".seg-btn").forEach((btn) => {
+      const isMatch = btn.dataset.status === state.editor.status;
+      btn.classList.toggle("is-active", isMatch);
+      btn.setAttribute("aria-checked", String(isMatch));
+    });
+  }
+
+  function renderDishesPreview() {
+    const dishes = parseDishesInput(dom.fieldDishes.value);
+    if (dishes.length === 0) {
+      dom.fieldDishesPreview.innerHTML = "";
+      return;
+    }
+    dom.fieldDishesPreview.innerHTML = dishes
+      .map((d) => `<span class="dish-pill">${escapeHtml(d)}</span>`)
+      .join("");
+  }
+
+  function openEditorModal(itemToEdit = null) {
+    dom.fieldNameError.classList.add("is-hidden");
+
+    if (itemToEdit) {
+      state.editor.mode = "edit";
+      state.editor.editingId = itemToEdit.id;
+      state.editor.status = itemToEdit.status;
+      state.editor.rating = itemToEdit.rating || 0;
+      state.editor.cuisine = itemToEdit.cuisine || CUISINES[0].name;
+      state.editor.scenes = new Set(itemToEdit.scenes || []);
+
+      dom.editorModalTitle.textContent = "编辑美食攻略";
+      dom.editorSubmitBtn.textContent = "保存修改";
+      dom.fieldId.value = itemToEdit.id;
+      dom.fieldName.value = itemToEdit.name;
+      dom.fieldBudget.value = itemToEdit.budget ?? "";
+      dom.fieldLocation.value = itemToEdit.location || "";
+      dom.fieldDishes.value = (itemToEdit.dishes || []).join("、");
+      dom.fieldNote.value = itemToEdit.note || "";
+    } else {
+      state.editor.mode = "create";
+      state.editor.editingId = null;
+      state.editor.status = "wishlist";
+      state.editor.rating = 4;
+      state.editor.cuisine = CUISINES[0].name;
+      state.editor.scenes = new Set(["午餐", "堂食"]);
+
+      dom.editorModalTitle.textContent = "记下一家好味道";
+      dom.editorSubmitBtn.textContent = "保存收藏";
+      dom.fieldId.value = "";
+      dom.fieldName.value = "";
+      dom.fieldBudget.value = "";
+      dom.fieldLocation.value = "";
+      dom.fieldDishes.value = "";
+      dom.fieldNote.value = "";
+    }
+
+    renderEditorStatusButtons();
+    renderEditorStars();
+    renderEditorCuisineGrid();
+    renderEditorScenes();
+    renderDishesPreview();
+
+    dom.editorModal.hidden = false;
+    dom.editorModal.setAttribute("aria-hidden", "false");
+    document.body.classList.add("modal-open");
+
+    setTimeout(() => dom.fieldName.focus(), 60);
+  }
+
+  function closeEditorModal() {
+    dom.editorModal.hidden = true;
+    dom.editorModal.setAttribute("aria-hidden", "true");
+    document.body.classList.remove("modal-open");
+  }
+
+  function handleFormSubmit(event) {
+    event.preventDefault();
+    const name = dom.fieldName.value.trim();
+    if (!name) {
+      dom.fieldNameError.classList.remove("is-hidden");
+      dom.fieldName.focus();
+      return;
+    }
+    dom.fieldNameError.classList.add("is-hidden");
+
+    const budgetRaw = dom.fieldBudget.value.trim();
+    const budgetNum = budgetRaw ? Math.round(Number(budgetRaw)) : null;
+    const budget = budgetNum && budgetNum > 0 ? Math.min(9999, budgetNum) : null;
+    const now = Date.now();
+
+    const payload = {
+      name: name.slice(0, 40),
+      cuisine: state.editor.cuisine,
+      scenes: Array.from(state.editor.scenes),
+      budget,
+      location: dom.fieldLocation.value.trim().slice(0, 40),
+      status: state.editor.status,
+      rating: state.editor.rating,
+      dishes: parseDishesInput(dom.fieldDishes.value),
+      note: dom.fieldNote.value.trim().slice(0, 200),
+      updatedAt: now
+    };
+
+    if (state.editor.mode === "edit" && state.editor.editingId) {
+      const target = store.items.find((i) => i.id === state.editor.editingId);
+      if (target) {
+        Object.assign(target, payload);
+        // 用户编辑过的示例条目视为已转化为自建数据
+        target.isSample = false;
+        // 若改为避雷且正在抽签舞台展示，清空舞台结果
+        if (target.status === "avoid" && state.picker.resultId === target.id) {
+          state.picker.resultId = null;
+        }
+        saveStore(store);
+        closeEditorModal();
+        renderAll();
+        showToast(`已更新「${target.name}」`);
+      }
+    } else {
+      const newItem = {
+        id: generateId(),
+        ...payload,
+        visitCount: 0,
+        lastEatenAt: null,
+        isSample: false,
+        createdAt: now
+      };
+      store.items.unshift(newItem);
+      saveStore(store);
+      closeEditorModal();
+      renderAll();
+      showToast(`已收藏「${newItem.name}」✨`);
+    }
+  }
+
+  /* ========================================================================
+     12. 删除（支持撤销）与示例清理、JSON 备份恢复
+     ======================================================================== */
+  function handleDeleteItem(id) {
+    const index = store.items.findIndex((i) => i.id === id);
+    if (index === -1) return;
+    const [removed] = store.items.splice(index, 1);
+
+    if (state.picker.resultId === id) {
+      state.picker.resultId = null;
+    }
+
+    saveStore(store);
+    renderAll();
+
+    showToast(`已删除「${removed.name}」`, {
+      actionLabel: "撤销",
+      onAction: () => {
+        store.items.splice(Math.min(index, store.items.length), 0, removed);
+        saveStore(store);
+        renderAll();
+        showToast(`已恢复「${removed.name}」`);
+      }
+    });
+  }
+
+  function clearSampleItems() {
+    const sampleCount = store.items.filter((i) => i.isSample).length;
+    if (sampleCount === 0) {
+      showToast("当前没有内置示例数据");
+      return;
+    }
+    store.items = store.items.filter((i) => !i.isSample);
+    if (state.picker.resultId && !store.items.some((i) => i.id === state.picker.resultId)) {
+      state.picker.resultId = null;
+    }
+    saveStore(store);
+    renderAll();
+    updateBackupStats();
+    showToast(`已清空 ${sampleCount} 条示例美食，自建记录完整保留`);
+  }
+
+  function restoreSampleItems() {
+    const samples = buildSampleItems();
+    const existingIds = new Set(store.items.map((i) => i.id));
+    let added = 0;
+    samples.forEach((sample) => {
+      if (!existingIds.has(sample.id)) {
+        store.items.push(sample);
+        added += 1;
+      }
+    });
+    if (added === 0) {
+      showToast("示例美食都已经在列表里啦");
+      return;
+    }
+    saveStore(store);
+    renderAll();
+    updateBackupStats();
+    showToast(`已恢复 ${added} 条内置示例美食`);
+  }
+
+  function updateBackupStats() {
+    const total = store.items.length;
+    const samples = store.items.filter((i) => i.isSample).length;
+    const custom = total - samples;
+    dom.backupStatsText.textContent = `当前本地共保存 ${total} 家美食（自建 ${custom} 家，内置示例 ${samples} 家）。所有数据仅存于本机浏览器。`;
+  }
+
+  function openBackupModal() {
+    updateBackupStats();
+    dom.backupModal.hidden = false;
+    dom.backupModal.setAttribute("aria-hidden", "false");
+    document.body.classList.add("modal-open");
+  }
+
+  function closeBackupModal() {
+    dom.backupModal.hidden = true;
+    dom.backupModal.setAttribute("aria-hidden", "true");
+    document.body.classList.remove("modal-open");
+  }
+
+  function exportBackupJson() {
+    const payload = {
+      app: "food-guide",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      items: store.items
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `food-guide-backup-${getLocalDateStr(0)}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(`已导出 ${store.items.length} 条美食记录`);
+  }
+
+  function handleImportFile(event) {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+
+    const modeInput = document.querySelector('input[name="import-mode"]:checked');
+    const mode = modeInput ? modeInput.value : "merge";
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || ""));
+        const rawList = Array.isArray(parsed) ? parsed : Array.isArray(parsed.items) ? parsed.items : null;
+        if (!rawList) {
+          throw new Error("格式不匹配");
+        }
+        const cleaned = rawList.map(sanitizeItem).filter(Boolean);
+        if (cleaned.length === 0) {
+          showToast("文件中没有可导入的有效美食记录");
+          return;
+        }
+
+        if (mode === "replace") {
+          store.items = cleaned;
+          state.picker.resultId = null;
+          state.picker.sessionSeenIds.clear();
+          saveStore(store);
+          renderAll();
+          updateBackupStats();
+          closeBackupModal();
+          showToast(`已全量覆盖导入 ${cleaned.length} 家美食`);
+        } else {
+          const map = new Map(store.items.map((item) => [item.id, item]));
+          let added = 0;
+          let updated = 0;
+          cleaned.forEach((item) => {
+            if (map.has(item.id)) {
+              updated += 1;
+            } else {
+              added += 1;
+            }
+            map.set(item.id, item);
+          });
+          store.items = Array.from(map.values());
+          saveStore(store);
+          renderAll();
+          updateBackupStats();
+          closeBackupModal();
+          showToast(`合并完成：新增 ${added} 家，更新 ${updated} 家`);
+        }
+      } catch (err) {
+        showToast("导入失败：请确认选择的是有效的食单 JSON 备份文件");
+      } finally {
+        dom.importJsonInput.value = "";
+      }
+    };
+    reader.readAsText(file, "utf-8");
+  }
+
+  /* ========================================================================
+     13. 视图切换与全量渲染入口
+     ======================================================================== */
+  function switchView(viewName) {
+    if (viewName !== "picker" && viewName !== "library") return;
+    cancelSlotRoll();
+    state.activeView = viewName;
+
+    const isPicker = viewName === "picker";
+    dom.viewPicker.hidden = !isPicker;
+    dom.viewPicker.classList.toggle("is-active", isPicker);
+    dom.viewLibrary.hidden = isPicker;
+    dom.viewLibrary.classList.toggle("is-active", !isPicker);
+
+    dom.navButtons.forEach((btn) => {
+      const active = btn.dataset.view === viewName;
+      btn.classList.toggle("is-active", active);
+      if (active) {
+        btn.setAttribute("aria-current", "page");
+      } else {
+        btn.removeAttribute("aria-current");
+      }
+    });
+
+    renderAll();
+  }
+
+  function renderPickerFilterControls() {
+    dom.pickerSceneChips.innerHTML = SCENES.map((scene) => {
+      const active = state.picker.scenes.has(scene) ? "is-active" : "";
+      return `<button type="button" class="chip-btn ${active}" data-picker-scene="${escapeHtml(scene)}" aria-pressed="${state.picker.scenes.has(scene)}">${escapeHtml(scene)}</button>`;
+    }).join("");
+
+    dom.pickerCuisineSelect.value = state.picker.cuisine;
+    dom.pickerBudgetSelect.value = state.picker.budget;
+    dom.pickerStatusSelect.value = state.picker.statusScope;
+    dom.pickerAvoidRecent.checked = state.picker.avoidRecent;
+  }
+
+  function renderCounts() {
+    const count = String(store.items.length);
+    dom.desktopLibraryCount.textContent = count;
+    dom.mobileLibraryCount.textContent = count;
+  }
+
+  function renderAll() {
+    renderCounts();
+    renderPickerFilterControls();
+    renderSlotStage();
+    renderLibrary();
+  }
+
+  /* ========================================================================
+     14. 初始化下拉选项与事件绑定
+     ======================================================================== */
+  function initSelectOptions() {
+    const cuisineOptionsHtml =
+      '<option value="all">全部菜系</option>' +
+      CUISINES.map((c) => `<option value="${escapeHtml(c.name)}">${c.icon} ${escapeHtml(c.name)}</option>`).join("");
+
+    dom.pickerCuisineSelect.innerHTML = cuisineOptionsHtml;
+    dom.libraryCuisineSelect.innerHTML = cuisineOptionsHtml;
+  }
+
+  function resetPickerFilters() {
+    cancelSlotRoll();
+    state.picker.scenes.clear();
+    state.picker.cuisine = "all";
+    state.picker.budget = "all";
+    state.picker.statusScope = "playable";
+    state.picker.resultId = null;
+    state.picker.sessionSeenIds.clear();
+    renderPickerFilterControls();
+    renderSlotStage();
+  }
+
+  function onPickerFilterChange() {
+    cancelSlotRoll();
+    state.picker.resultId = null;
+    state.picker.sessionSeenIds.clear();
+    renderPickerFilterControls();
+    renderSlotStage();
+  }
+
+  function bindEvents() {
+    // 双视图导航切换（桌面顶部 + 手机底部）
+    dom.navButtons.forEach((btn) => {
+      btn.addEventListener("click", () => switchView(btn.dataset.view));
+    });
+
+    // 今日吃什么：场景胶囊筛选
+    dom.pickerSceneChips.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-picker-scene]");
+      if (!btn) return;
+      const scene = btn.dataset.pickerScene;
+      if (state.picker.scenes.has(scene)) {
+        state.picker.scenes.delete(scene);
+      } else {
+        state.picker.scenes.add(scene);
+      }
+      onPickerFilterChange();
+    });
+
+    dom.pickerCuisineSelect.addEventListener("change", (e) => {
+      state.picker.cuisine = e.target.value;
+      onPickerFilterChange();
+    });
+
+    dom.pickerBudgetSelect.addEventListener("change", (e) => {
+      state.picker.budget = e.target.value;
+      onPickerFilterChange();
+    });
+
+    dom.pickerStatusSelect.addEventListener("change", (e) => {
+      state.picker.statusScope = e.target.value;
+      onPickerFilterChange();
+    });
+
+    dom.pickerAvoidRecent.addEventListener("change", (e) => {
+      state.picker.avoidRecent = e.target.checked;
+      onPickerFilterChange();
+    });
+
+    dom.pickerResetBtn.addEventListener("click", resetPickerFilters);
+
+    // 老虎机舞台事件委托
+    dom.slotStage.addEventListener("click", (e) => {
+      if (e.target.closest("#slot-start-btn") || e.target.closest("#slot-reroll-btn")) {
+        startSlotRoll();
+        return;
+      }
+
+      const checkInBtn = e.target.closest("#slot-checkin-btn");
+      if (checkInBtn) {
+        handleCheckIn(checkInBtn.dataset.checkinId, true);
+        return;
+      }
+
+      const editBtn = e.target.closest("[data-picker-edit]");
+      if (editBtn) {
+        const target = store.items.find((i) => i.id === editBtn.dataset.pickerEdit);
+        if (target) openEditorModal(target);
+        return;
+      }
+
+      if (e.target.closest("#slot-include-recent-btn")) {
+        state.picker.avoidRecent = false;
+        onPickerFilterChange();
+        return;
+      }
+
+      if (e.target.closest("#slot-empty-reset-btn")) {
+        resetPickerFilters();
+        return;
+      }
+
+      if (e.target.closest("#slot-add-first-btn")) {
+        openEditorModal(null);
+      }
+    });
+
+    // 美食攻略库：搜索、状态、菜系、排序
+    dom.librarySearchInput.addEventListener("input", (e) => {
+      state.library.query = e.target.value;
+      renderLibrary();
+    });
+
+    dom.librarySearchClear.addEventListener("click", () => {
+      state.library.query = "";
+      dom.librarySearchInput.value = "";
+      renderLibrary();
+      dom.librarySearchInput.focus();
+    });
+
+    dom.libraryStatusTabs.addEventListener("click", (e) => {
+      const tab = e.target.closest("[data-lib-status]");
+      if (!tab) return;
+      state.library.status = tab.dataset.libStatus;
+      renderLibrary();
+    });
+
+    dom.libraryCuisineSelect.addEventListener("change", (e) => {
+      state.library.cuisine = e.target.value;
+      renderLibrary();
+    });
+
+    dom.librarySortSelect.addEventListener("change", (e) => {
+      state.library.sort = e.target.value;
+      renderLibrary();
+    });
+
+    dom.clearSamplesBannerBtn.addEventListener("click", clearSampleItems);
+
+    // 攻略库卡片与空状态按钮事件委托
+    dom.libraryGrid.addEventListener("click", (e) => {
+      const checkBtn = e.target.closest("[data-card-checkin]");
+      if (checkBtn) {
+        handleCheckIn(checkBtn.dataset.cardCheckin, false);
+        return;
+      }
+
+      const editBtn = e.target.closest("[data-card-edit]");
+      if (editBtn) {
+        const target = store.items.find((i) => i.id === editBtn.dataset.cardEdit);
+        if (target) openEditorModal(target);
+        return;
+      }
+
+      const delBtn = e.target.closest("[data-card-delete]");
+      if (delBtn) {
+        handleDeleteItem(delBtn.dataset.cardDelete);
+        return;
+      }
+
+      if (e.target.closest("#lib-reset-filter-btn")) {
+        state.library.query = "";
+        state.library.status = "all";
+        state.library.cuisine = "all";
+        dom.librarySearchInput.value = "";
+        dom.libraryCuisineSelect.value = "all";
+        renderLibrary();
+        return;
+      }
+
+      if (e.target.closest("#lib-add-first-btn")) {
+        openEditorModal(null);
+      }
+    });
+
+    // 新增 / 编辑抽屉表单交互
+    dom.openEditorFab.addEventListener("click", () => openEditorModal(null));
+    dom.editorCloseBtn.addEventListener("click", closeEditorModal);
+    dom.editorCancelBtn.addEventListener("click", closeEditorModal);
+    dom.editorModal.addEventListener("click", (e) => {
+      if (e.target === dom.editorModal) closeEditorModal();
+    });
+
+    dom.fieldName.addEventListener("input", () => {
+      if (dom.fieldName.value.trim()) {
+        dom.fieldNameError.classList.add("is-hidden");
+      }
+    });
+
+    dom.fieldStatusGroup.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-status]");
+      if (!btn) return;
+      state.editor.status = btn.dataset.status;
+      renderEditorStatusButtons();
+    });
+
+    dom.fieldRatingPicker.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-star]");
+      if (!btn) return;
+      const star = Number(btn.dataset.star);
+      state.editor.rating = state.editor.rating === star ? 0 : star;
+      renderEditorStars();
+    });
+
+    dom.fieldCuisineGrid.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-cuisine-opt]");
+      if (!btn) return;
+      state.editor.cuisine = btn.dataset.cuisineOpt;
+      renderEditorCuisineGrid();
+    });
+
+    dom.fieldScenesWrap.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-editor-scene]");
+      if (!btn) return;
+      const scene = btn.dataset.editorScene;
+      if (state.editor.scenes.has(scene)) {
+        state.editor.scenes.delete(scene);
+      } else {
+        state.editor.scenes.add(scene);
+      }
+      renderEditorScenes();
+    });
+
+    dom.fieldDishes.addEventListener("input", renderDishesPreview);
+    dom.foodForm.addEventListener("submit", handleFormSubmit);
+
+    // 数据备份弹窗交互
+    dom.openBackupBtn.addEventListener("click", openBackupModal);
+    dom.backupCloseBtn.addEventListener("click", closeBackupModal);
+    dom.backupModal.addEventListener("click", (e) => {
+      if (e.target === dom.backupModal) closeBackupModal();
+    });
+    dom.exportJsonBtn.addEventListener("click", exportBackupJson);
+    dom.importJsonInput.addEventListener("change", handleImportFile);
+    dom.restoreSamplesBtn.addEventListener("click", restoreSampleItems);
+    dom.clearSamplesModalBtn.addEventListener("click", clearSampleItems);
+
+    // 全局 Escape 键关闭弹窗
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      if (!dom.editorModal.hidden) closeEditorModal();
+      if (!dom.backupModal.hidden) closeBackupModal();
+    });
+  }
+
+  /* ========================================================================
+     15. PWA 离线缓存注册与 iPhone 主屏幕安装引导
+     ======================================================================== */
+  function setupPwaExperience() {
+    // 仅在 https 或 localhost 环境下注册 Service Worker，避免本地 file:// 双击报错
+    const isSecureOrigin =
+      window.location.protocol === "https:" ||
+      window.location.hostname === "localhost" ||
+      window.location.hostname === "127.0.0.1";
+
+    if (isSecureOrigin && "serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").catch((err) => {
+          console.warn("Service Worker 注册失败：", err);
+        });
+      });
+    }
+
+    // 仅在 iPhone Safari 且尚未添加到主屏幕时，显示可关闭的安装提示条
+    const ua = window.navigator.userAgent || "";
+    const isIos = /iPhone|iPad|iPod/i.test(ua);
+    const isStandalone =
+      window.navigator.standalone === true ||
+      window.matchMedia("(display-mode: standalone)").matches;
+    const tipKey = "food_guide_ios_tip_dismissed";
+
+    let dismissed = false;
+    try {
+      dismissed = window.localStorage.getItem(tipKey) === "1";
+    } catch (_) {
+      dismissed = false;
+    }
+
+    if (isIos && !isStandalone && !dismissed && dom.iosInstallBanner) {
+      dom.iosInstallBanner.classList.remove("is-hidden");
+    }
+
+    if (dom.iosInstallDismiss && dom.iosInstallBanner) {
+      dom.iosInstallDismiss.addEventListener("click", () => {
+        dom.iosInstallBanner.classList.add("is-hidden");
+        try {
+          window.localStorage.setItem(tipKey, "1");
+        } catch (_) {}
+      });
+    }
+  }
+
+  /* ========================================================================
+     16. 启动初始化
+     ======================================================================== */
+  initSelectOptions();
+  bindEvents();
+  setupPwaExperience();
+  renderAll();
+})();

@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#FAF8F5" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="食单" />
+  <title>食单 · 美食收藏与今日吃什么</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon-180.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 顶部栏：品牌标识、桌面端双视图导航、数据管理入口 -->
+    <header class="app-header">
+      <div class="header-inner">
+        <div class="brand" role="banner">
+          <span class="brand-mark" aria-hidden="true">🍲</span>
+          <div class="brand-text">
+            <h1 class="brand-title">食单</h1>
+            <span class="brand-subtitle">私藏攻略 · 今日吃什么</span>
+          </div>
+        </div>
+
+        <!-- 桌面端顶部视图切换 -->
+        <nav class="desktop-nav" aria-label="主导航">
+          <button type="button" class="nav-pill is-active" data-view="picker" aria-current="page">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3z" />
+            </svg>
+            <span>今日吃什么</span>
+          </button>
+          <button type="button" class="nav-pill" data-view="library">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+              <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+            </svg>
+            <span>美食攻略库</span>
+            <span class="nav-badge" id="desktop-library-count">0</span>
+          </button>
+        </nav>
+
+        <!-- 数据管理入口 -->
+        <div class="header-actions">
+          <button type="button" class="icon-text-btn" id="open-backup-btn" aria-label="数据管理与备份">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span class="btn-label-desktop">数据备份</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- 主内容区域 -->
+    <main class="app-main">
+      <!-- iPhone Safari 引导添加到主屏幕横幅（仅非全屏模式显示，可一键关闭） -->
+      <div id="ios-install-banner" class="ios-install-banner is-hidden" role="note">
+        <div class="ios-install-text">
+          <span aria-hidden="true">📱</span>
+          <span>点 Safari 底部 <strong>分享</strong> → <strong>添加到主屏幕</strong>，即可全屏离线像 App 一样使用</span>
+        </div>
+        <button type="button" class="ios-install-close" id="ios-install-dismiss" aria-label="关闭提示">知道了</button>
+      </div>
+
+      <!-- ==================== 视图一：今日吃什么 ==================== -->
+      <section id="view-picker" class="view-section is-active" aria-labelledby="picker-heading">
+        <div class="picker-layout">
+          <!-- 顶部状态与今日已定提示 -->
+          <div class="picker-top-meta">
+            <div>
+              <h2 id="picker-heading" class="section-heading">今日吃什么</h2>
+              <p class="section-desc" id="picker-pool-summary">正在整理候选清单…</p>
+            </div>
+            <div id="today-picked-banner" class="today-banner is-hidden" aria-live="polite"></div>
+          </div>
+
+          <!-- 可选条件筛选卡片 -->
+          <div class="filter-panel" aria-label="抽签筛选条件">
+            <div class="filter-row filter-row-scenes">
+              <div class="filter-row-head">
+                <span class="filter-label">餐段与场景</span>
+                <button type="button" class="text-link-btn is-hidden" id="picker-reset-btn">重置筛选</button>
+              </div>
+              <div class="chip-scroll" id="picker-scene-chips" role="group" aria-label="选择餐段或场景"></div>
+            </div>
+
+            <div class="filter-row filter-row-selects">
+              <label class="select-field">
+                <span class="field-mini-label">菜系</span>
+                <select id="picker-cuisine-select" aria-label="按菜系筛选"></select>
+              </label>
+
+              <label class="select-field">
+                <span class="field-mini-label">人均预算</span>
+                <select id="picker-budget-select" aria-label="按人均预算筛选">
+                  <option value="all">不限预算</option>
+                  <option value="low">≤ 30 元（平价）</option>
+                  <option value="mid">31 - 80 元（日常）</option>
+                  <option value="high">81 - 150 元（小聚）</option>
+                  <option value="premium">&gt; 150 元（犒劳）</option>
+                </select>
+              </label>
+
+              <label class="select-field">
+                <span class="field-mini-label">挑选范围</span>
+                <select id="picker-status-select" aria-label="按状态范围筛选">
+                  <option value="playable">全部可吃（种草 + 常去）</option>
+                  <option value="favorite">只看常去（稳妥不踩雷）</option>
+                  <option value="wishlist">只看种草（今天去拔草）</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="filter-row filter-row-toggle">
+              <label class="switch-control">
+                <input type="checkbox" id="picker-avoid-recent" checked />
+                <span class="switch-track" aria-hidden="true"></span>
+                <span class="switch-text">避开近 3 天吃过的</span>
+              </label>
+              <span class="filter-hint-muted">避雷项已自动排除</span>
+            </div>
+          </div>
+
+          <!-- 老虎机抽签揭晓舞台 -->
+          <div class="slot-stage" id="slot-stage" aria-live="polite">
+            <!-- 动态渲染：待抽态 / 滚动态 / 揭晓结果态 / 空候选态 -->
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 视图二：美食攻略库 ==================== -->
+      <section id="view-library" class="view-section" aria-labelledby="library-heading" hidden>
+        <div class="library-header">
+          <div>
+            <h2 id="library-heading" class="section-heading">美食攻略库</h2>
+            <p class="section-desc">收藏值得回访的小店、必点菜与避雷笔记</p>
+          </div>
+        </div>
+
+        <!-- 示例数据提示条（存在内置示例时显示） -->
+        <div id="sample-banner" class="sample-banner is-hidden">
+          <div class="sample-banner-text">
+            <span class="sample-dot" aria-hidden="true"></span>
+            <span id="sample-banner-copy">当前包含内置示例美食，熟悉后可一键清空（不影响你的自建记录）</span>
+          </div>
+          <button type="button" class="btn btn-subtle btn-sm" id="clear-samples-banner-btn">清空示例</button>
+        </div>
+
+        <!-- 搜索与筛选工具栏 -->
+        <div class="library-toolbar">
+          <div class="search-box">
+            <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+            <input
+              type="search"
+              id="library-search-input"
+              placeholder="搜店名、必点菜、商圈、简评…"
+              autocomplete="off"
+              aria-label="搜索美食收藏"
+            />
+            <button type="button" class="search-clear-btn is-hidden" id="library-search-clear" aria-label="清空搜索">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="library-controls-row">
+            <div class="status-tabs" id="library-status-tabs" role="tablist" aria-label="按状态筛选"></div>
+
+            <div class="library-selects">
+              <select id="library-cuisine-select" aria-label="攻略库菜系筛选"></select>
+              <select id="library-sort-select" aria-label="攻略库排序方式">
+                <option value="updated">最近更新</option>
+                <option value="rating">评分最高</option>
+                <option value="visits">吃过最多</option>
+                <option value="budget_asc">人均从低到高</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- 美食卡片网格 -->
+        <div id="library-grid" class="food-grid" aria-live="polite"></div>
+      </section>
+    </main>
+
+    <!-- 手机端底部固定导航栏 -->
+    <nav class="mobile-tabbar" aria-label="移动端主导航">
+      <button type="button" class="tabbar-item is-active" data-view="picker" aria-current="page">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3z" />
+        </svg>
+        <span>今日吃什么</span>
+      </button>
+      <button type="button" class="tabbar-item" data-view="library">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+        </svg>
+        <span>美食攻略库</span>
+        <span class="tabbar-badge" id="mobile-library-count">0</span>
+      </button>
+    </nav>
+
+    <!-- 右下角悬浮按钮：+ 记一家 -->
+    <button type="button" class="fab-btn" id="open-editor-fab" aria-label="新增一家美食收藏">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <line x1="12" y1="5" x2="12" y2="19" />
+        <line x1="5" y1="12" x2="19" y2="12" />
+      </svg>
+      <span>记一家</span>
+    </button>
+  </div>
+
+  <!-- ==================== 新增 / 编辑抽屉（桌面居中弹窗 / 手机 Bottom Sheet） ==================== -->
+  <div class="modal-backdrop" id="editor-modal" hidden aria-hidden="true">
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="editor-modal-title">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <h3 id="editor-modal-title" class="sheet-title">记下一家好味道</h3>
+        <button type="button" class="icon-close-btn" id="editor-close-btn" aria-label="关闭窗口">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+
+      <form id="food-form" class="sheet-body" novalidate>
+        <input type="hidden" id="field-id" />
+
+        <!-- 店名 -->
+        <div class="form-group">
+          <label class="form-label" for="field-name">店名 / 档口 <span class="req-mark">*</span></label>
+          <input
+            type="text"
+            id="field-name"
+            maxlength="40"
+            placeholder="例如：阿明潮汕牛肉火锅、楼下拌面铺"
+            required
+          />
+          <p class="field-error is-hidden" id="field-name-error">请填写店名</p>
+        </div>
+
+        <!-- 状态三选一 + 评分 -->
+        <div class="form-grid-2">
+          <div class="form-group">
+            <span class="form-label">当前状态</span>
+            <div class="segmented-control" id="field-status-group" role="radiogroup" aria-label="选择店铺状态">
+              <button type="button" class="seg-btn is-active" data-status="wishlist" role="radio" aria-checked="true">种草</button>
+              <button type="button" class="seg-btn" data-status="favorite" role="radio" aria-checked="false">常去</button>
+              <button type="button" class="seg-btn" data-status="avoid" role="radio" aria-checked="false">避雷</button>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <span class="form-label">推荐星级 <span class="label-note" id="rating-text-hint">未评分</span></span>
+            <div class="star-picker" id="field-rating-picker" role="group" aria-label="选择 1 到 5 星评分">
+              <button type="button" class="star-btn" data-star="1" aria-label="1 星">★</button>
+              <button type="button" class="star-btn" data-star="2" aria-label="2 星">★</button>
+              <button type="button" class="star-btn" data-star="3" aria-label="3 星">★</button>
+              <button type="button" class="star-btn" data-star="4" aria-label="4 星">★</button>
+              <button type="button" class="star-btn" data-star="5" aria-label="5 星">★</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 菜系分类（图标网格） -->
+        <div class="form-group">
+          <span class="form-label">菜系分类</span>
+          <div class="cuisine-grid" id="field-cuisine-grid" role="radiogroup" aria-label="选择菜系分类"></div>
+        </div>
+
+        <!-- 餐段与场景标签 -->
+        <div class="form-group">
+          <span class="form-label">餐段与场景 <span class="label-note">可多选</span></span>
+          <div class="chip-wrap" id="field-scenes-wrap" role="group" aria-label="选择适用场景"></div>
+        </div>
+
+        <!-- 人均与位置 -->
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label class="form-label" for="field-budget">人均预算（元）</label>
+            <input
+              type="number"
+              id="field-budget"
+              min="1"
+              max="9999"
+              step="1"
+              inputmode="numeric"
+              placeholder="例如：45"
+            />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="field-location">位置 / 外卖备注</label>
+            <input
+              type="text"
+              id="field-location"
+              maxlength="40"
+              placeholder="例如：静安寺 / 美团外卖"
+            />
+          </div>
+        </div>
+
+        <!-- 必点菜 -->
+        <div class="form-group">
+          <label class="form-label" for="field-dishes">必点菜 <span class="label-note">用逗号、顿号或空格分隔</span></label>
+          <input
+            type="text"
+            id="field-dishes"
+            maxlength="120"
+            placeholder="例如：吊龙伴、沙茶蘸料、手打牛肉丸"
+          />
+          <div class="dishes-preview" id="field-dishes-preview" aria-live="polite"></div>
+        </div>
+
+        <!-- 一句话简评 -->
+        <div class="form-group">
+          <label class="form-label" for="field-note">一句话攻略 / 简评</label>
+          <textarea
+            id="field-note"
+            rows="3"
+            maxlength="200"
+            placeholder="排队技巧、口味偏好、点单避坑或外卖包装情况…"
+          ></textarea>
+        </div>
+
+        <div class="sheet-footer">
+          <button type="button" class="btn btn-secondary" id="editor-cancel-btn">取消</button>
+          <button type="submit" class="btn btn-primary" id="editor-submit-btn">保存收藏</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== 数据备份与管理弹窗 ==================== -->
+  <div class="modal-backdrop" id="backup-modal" hidden aria-hidden="true">
+    <div class="modal-sheet modal-sheet-compact" role="dialog" aria-modal="true" aria-labelledby="backup-modal-title">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <h3 id="backup-modal-title" class="sheet-title">本地数据管理</h3>
+        <button type="button" class="icon-close-btn" id="backup-close-btn" aria-label="关闭窗口">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="sheet-body backup-body">
+        <p class="backup-summary" id="backup-stats-text">所有数据仅保存在当前浏览器的本地存储（localStorage）中。</p>
+
+        <!-- 导出备份 -->
+        <div class="backup-card">
+          <div class="backup-card-info">
+            <h4>导出 JSON 备份</h4>
+            <p>下载完整食单到本地，方便换设备或长期存档。</p>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="export-json-btn">导出文件</button>
+        </div>
+
+        <!-- 导入备份 -->
+        <div class="backup-card backup-card-column">
+          <div class="backup-card-top">
+            <div class="backup-card-info">
+              <h4>导入 JSON 恢复</h4>
+              <p>选择之前导出的 .json 备份文件恢复食单。</p>
+            </div>
+            <label class="btn btn-secondary btn-sm file-trigger-btn">
+              <span>选择文件</span>
+              <input type="file" id="import-json-input" accept="application/json,.json" hidden />
+            </label>
+          </div>
+
+          <div class="import-mode-row" role="radiogroup" aria-label="导入方式">
+            <label class="radio-inline">
+              <input type="radio" name="import-mode" value="merge" checked />
+              <span>智能合并（保留现有数据）</span>
+            </label>
+            <label class="radio-inline">
+              <input type="radio" name="import-mode" value="replace" />
+              <span>全量覆盖</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- 示例数据操作 -->
+        <div class="backup-card">
+          <div class="backup-card-info">
+            <h4>内置示例数据</h4>
+            <p>清理示例不会影响你手动新增的收藏记录。</p>
+          </div>
+          <div class="backup-btn-group">
+            <button type="button" class="btn btn-subtle btn-sm" id="restore-samples-btn">恢复示例</button>
+            <button type="button" class="btn btn-danger-soft btn-sm" id="clear-samples-modal-btn">清空示例</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 全局轻量 Toast 容器（支持交互按钮如「转为常去」「撤销删除」） -->
+  <div id="toast-container" class="toast-container" role="status" aria-live="polite"></div>
+
+  <script defer src="app.js"></script>
+</body>
+</html>
