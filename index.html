@@ -12,7 +12,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon-180.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
-  <link rel="stylesheet" href="styles.css?v=4" />
+  <link rel="stylesheet" href="styles.css?v=5" />
 </head>
 <body>
   <div class="app-shell">
@@ -51,7 +51,14 @@
             <span class="sync-dot" aria-hidden="true"></span>
             <span class="sync-label" id="sync-status-label">连接中</span>
           </button>
-          <button type="button" class="icon-text-btn is-accent-outline" id="quick-import-btn" title="粘贴美团/小红书/高德/小黑盒链接一键导入" aria-label="链接导入">
+          <button type="button" class="icon-text-btn is-accent-outline" id="open-camera-btn" title="调用手机摄像头拍照识别美食并一键打卡" aria-label="拍照打卡">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+              <circle cx="12" cy="13" r="4" />
+            </svg>
+            <span class="btn-label-desktop">拍照打卡</span>
+          </button>
+          <button type="button" class="icon-text-btn" id="quick-import-btn" title="粘贴美团/小红书/高德/小黑盒链接一键导入" aria-label="链接导入">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
               <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
@@ -380,6 +387,23 @@
           />
         </div>
 
+        <!-- 实拍封面图（选填） -->
+        <div class="form-group">
+          <span class="form-label">美食实拍图 <span class="label-note">选填，压缩后云端共享展示</span></span>
+          <input type="hidden" id="field-photo-url" />
+          <div id="editor-photo-preview-wrap" class="editor-photo-preview is-hidden">
+            <img id="editor-photo-preview-img" alt="美食实拍预览" />
+            <button type="button" class="btn btn-danger-soft btn-sm" id="editor-photo-remove-btn">移除图片</button>
+          </div>
+          <div class="editor-photo-actions">
+            <label class="btn btn-subtle btn-sm file-trigger-btn">
+              <span>📷 拍照 / 选图上传</span>
+              <input type="file" id="editor-photo-input" accept="image/*" hidden />
+            </label>
+            <span class="label-note" id="editor-photo-status"></span>
+          </div>
+        </div>
+
         <div class="sheet-footer">
           <button type="button" class="btn btn-secondary" id="editor-cancel-btn">取消</button>
           <button type="submit" class="btn btn-primary" id="editor-submit-btn">保存收藏</button>
@@ -452,7 +476,7 @@
         <div class="backup-card">
           <div class="backup-card-info">
             <h4>应用版本更新</h4>
-            <p>当前版本：v1.4（实时共享 + 链接导入）。若界面未更新可一键强制刷新。</p>
+            <p>当前版本：v1.5（实时共享 + 链接导入 + 拍照识图打卡）。若界面未更新可一键强制刷新。</p>
           </div>
           <button type="button" class="btn btn-subtle btn-sm" id="force-refresh-btn">强制刷新</button>
         </div>
@@ -472,11 +496,89 @@
     </div>
   </div>
 
+  <!-- ==================== 拍照识图快速打卡抽屉 ==================== -->
+  <div class="modal-backdrop" id="camera-modal" hidden aria-hidden="true">
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="camera-modal-title">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <h3 id="camera-modal-title" class="sheet-title">📷 拍照识图打卡</h3>
+        <button type="button" class="icon-close-btn" id="camera-close-btn" aria-label="关闭窗口">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="sheet-body camera-body">
+        <!-- 摄像头直接拍 / 相册选图入口 -->
+        <div class="camera-trigger-row">
+          <label class="btn btn-primary camera-pick-btn">
+            <span>📷 打开摄像头拍一张</span>
+            <input type="file" id="camera-capture-input" accept="image/*" capture="environment" hidden />
+          </label>
+          <label class="btn btn-secondary camera-pick-btn">
+            <span>🖼️ 从相册选图</span>
+            <input type="file" id="camera-gallery-input" accept="image/*" hidden />
+          </label>
+        </div>
+
+        <p class="camera-tip" id="camera-idle-tip">
+          拍下刚上桌的菜品、饮品或门店招牌，AI 会自动识别食物并从你的食单里匹配对应小店，一键完成带图打卡！
+        </p>
+
+        <!-- 图片预览与上传/识图状态 -->
+        <div id="camera-preview-box" class="camera-preview-box is-hidden">
+          <img id="camera-preview-img" alt="美食拍照预览" />
+          <div class="camera-status-bar">
+            <span id="camera-upload-badge" class="camera-pill">准备上传…</span>
+            <span id="camera-ai-badge" class="camera-pill is-accent">等待识别</span>
+          </div>
+        </div>
+
+        <!-- AI 识别结果卡片 -->
+        <div id="camera-ai-result" class="camera-ai-card is-hidden" aria-live="polite"></div>
+
+        <!-- 智能匹配的已有食单列表 -->
+        <div id="camera-matches-section" class="camera-matches-section is-hidden">
+          <div class="camera-section-title">为你匹配到的食单（点击直接带图打卡）</div>
+          <div id="camera-matches-list" class="camera-matches-list"></div>
+        </div>
+
+        <!-- 手动快捷搜索选店打卡（兜底） -->
+        <div id="camera-manual-section" class="camera-manual-section is-hidden">
+          <div class="camera-section-title">或者手动选一家已有食单带图打卡</div>
+          <input
+            type="search"
+            id="camera-manual-search"
+            placeholder="输入店名或菜名快速定位…"
+            autocomplete="off"
+          />
+          <div id="camera-manual-list" class="camera-matches-list"></div>
+        </div>
+
+        <!-- 底部新建入口 -->
+        <div id="camera-new-action" class="camera-new-action is-hidden">
+          <button type="button" class="btn btn-primary" id="camera-save-as-new-btn">
+            ＋ 存为新店并带图打卡
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 美食大图灯箱预览 -->
+  <div class="lightbox-backdrop" id="photo-lightbox" hidden aria-hidden="true">
+    <button type="button" class="lightbox-close-btn" id="lightbox-close-btn" aria-label="关闭大图">✕</button>
+    <img id="lightbox-img" alt="美食实拍大图" />
+    <p id="lightbox-caption" class="lightbox-caption"></p>
+  </div>
+
   <!-- 全局轻量 Toast 容器（支持交互按钮如「转为常去」「撤销删除」） -->
   <div id="toast-container" class="toast-container" role="status" aria-live="polite"></div>
 
   <!-- Supabase 官方客户端（用于秒级实时同步，不可用时自动回退原生 fetch） -->
   <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
-  <script defer src="app.js?v=4"></script>
+  <script defer src="app.js?v=5"></script>
 </body>
 </html>

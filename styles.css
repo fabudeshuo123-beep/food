@@ -1355,6 +1355,287 @@ textarea:focus {
   color: var(--status-avoid-fg);
 }
 
+/* ==========================================================================
+   美食实拍封面图、大图灯箱与拍照识图打卡抽屉
+   ========================================================================== */
+.food-photo-wrap {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  aspect-ratio: 16 / 9;
+  max-height: 176px;
+}
+
+.food-photo-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.25s ease;
+}
+
+.food-photo-wrap:hover img {
+  transform: scale(1.02);
+}
+
+.editor-photo-preview {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-page);
+  border: 1px solid var(--border);
+}
+
+.editor-photo-preview img {
+  width: 84px;
+  height: 60px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.editor-photo-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.camera-body {
+  gap: 14px;
+}
+
+.camera-trigger-row {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 10px;
+}
+
+.camera-pick-btn {
+  width: 100%;
+  cursor: pointer;
+}
+
+.camera-tip {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.55;
+  padding: 10px 13px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-page);
+  border: 1px solid var(--border);
+}
+
+.camera-preview-box {
+  position: relative;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+
+.camera-preview-box img {
+  width: 100%;
+  max-height: 220px;
+  object-fit: cover;
+  display: block;
+}
+
+.camera-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg-page);
+  border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.camera-pill {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.camera-pill.is-accent {
+  color: var(--accent);
+}
+
+.camera-pill.is-ok {
+  color: var(--status-favorite-fg);
+}
+
+.camera-pill.is-warn {
+  color: var(--status-wishlist-fg);
+}
+
+.camera-ai-card {
+  padding: 13px 14px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.camera-ai-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.camera-ai-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #8A4013;
+}
+
+.camera-ai-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-primary);
+  line-height: 1.5;
+}
+
+.camera-ai-warn {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--status-wishlist-fg);
+  line-height: 1.5;
+}
+
+.camera-matches-section,
+.camera-manual-section {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.camera-section-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.camera-matches-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.camera-match-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+.camera-match-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.camera-match-icon {
+  font-size: 20px;
+  flex-shrink: 0;
+}
+
+.camera-match-text {
+  min-width: 0;
+}
+
+.camera-match-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.camera-match-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.camera-new-action {
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  justify-content: center;
+}
+
+.camera-new-action .btn {
+  width: 100%;
+}
+
+/* 大图灯箱 */
+.lightbox-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  background: rgba(20, 16, 13, 0.88);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  gap: 12px;
+}
+
+.lightbox-backdrop[hidden] {
+  display: none;
+}
+
+.lightbox-backdrop img {
+  max-width: 96vw;
+  max-height: 78vh;
+  border-radius: 14px;
+  object-fit: contain;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.4);
+}
+
+.lightbox-close-btn {
+  position: fixed;
+  top: calc(16px + env(safe-area-inset-top, 0px));
+  right: 16px;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.16);
+  color: #FFFFFF;
+  font-size: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.lightbox-caption {
+  margin: 0;
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 14px;
+  text-align: center;
+}
+
 /* 攻略库空状态 */
 .library-empty {
   grid-column: 1 / -1;
@@ -1887,12 +2168,20 @@ textarea:focus {
   }
 
   .sync-pill {
-    padding: 5px 9px;
-    font-size: 11.5px;
+    padding: 5px 8px;
+    font-size: 11px;
+  }
+
+  .header-actions {
+    gap: 6px;
   }
 
   .icon-text-btn {
-    padding: 8px 10px;
+    padding: 7px 9px;
+  }
+
+  .camera-trigger-row {
+    grid-template-columns: 1fr;
   }
 
   .app-main {

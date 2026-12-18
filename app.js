@@ -147,6 +147,13 @@
     return `<div class="source-link-row"><a class="source-link-pill" href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)} ↗</a></div>`;
   }
 
+  /** 渲染卡片上的美食实拍封面图（点击可放大查看灯箱） */
+  function renderFoodPhotoHtml(item) {
+    const safeUrl = sanitizeHttpUrl(item.photoUrl);
+    if (!safeUrl) return "";
+    return `<button type="button" class="food-photo-wrap" data-zoom-photo="${escapeHtml(safeUrl)}" data-zoom-caption="${escapeHtml(item.name)}" aria-label="放大查看 ${escapeHtml(item.name)} 实拍图"><img src="${escapeHtml(safeUrl)}" alt="${escapeHtml(item.name)}" loading="lazy" /></button>`;
+  }
+
   /** 渲染星级 HTML */
   function renderStarsHtml(rating) {
     const num = Number(rating) || 0;
@@ -308,6 +315,7 @@
     const sourceUrl = sanitizeHttpUrl(raw.sourceUrl ?? raw.source_url ?? "");
     const rawPlatform = String(raw.sourcePlatform ?? raw.source_platform ?? "").trim().slice(0, 30);
     const sourcePlatform = sourceUrl ? (rawPlatform || detectSourcePlatform("", sourceUrl)) : "";
+    const photoUrl = sanitizeHttpUrl(raw.photoUrl ?? raw.photo_url ?? "");
 
     return {
       id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : generateId(),
@@ -322,6 +330,7 @@
       note: String(raw.note ?? "").trim().slice(0, 200),
       sourceUrl,
       sourcePlatform,
+      photoUrl,
       visitCount,
       lastEatenAt,
       isSample: Boolean(raw.isSample),
@@ -400,7 +409,14 @@
       status: "wishlist",
       rating: 0,
       cuisine: CUISINES[0].name,
-      scenes: new Set()
+      scenes: new Set(),
+      autoCheckInOnSave: false
+    },
+    camera: {
+      photoUrl: "",
+      aiResult: null,
+      uploading: false,
+      recognizing: false
     },
     toastTimer: null
   };
@@ -439,6 +455,7 @@
 
     // 抽屉编辑表单与链接智能导入
     openEditorFab: document.getElementById("open-editor-fab"),
+    openCameraBtn: document.getElementById("open-camera-btn"),
     quickImportBtn: document.getElementById("quick-import-btn"),
     editorModal: document.getElementById("editor-modal"),
     editorModalTitle: document.getElementById("editor-modal-title"),
@@ -466,6 +483,35 @@
     fieldDishesPreview: document.getElementById("field-dishes-preview"),
     fieldNote: document.getElementById("field-note"),
     fieldSourceUrl: document.getElementById("field-source-url"),
+    fieldPhotoUrl: document.getElementById("field-photo-url"),
+    editorPhotoPreviewWrap: document.getElementById("editor-photo-preview-wrap"),
+    editorPhotoPreviewImg: document.getElementById("editor-photo-preview-img"),
+    editorPhotoRemoveBtn: document.getElementById("editor-photo-remove-btn"),
+    editorPhotoInput: document.getElementById("editor-photo-input"),
+    editorPhotoStatus: document.getElementById("editor-photo-status"),
+
+    // 拍照识图打卡弹窗与灯箱
+    cameraModal: document.getElementById("camera-modal"),
+    cameraCloseBtn: document.getElementById("camera-close-btn"),
+    cameraCaptureInput: document.getElementById("camera-capture-input"),
+    cameraGalleryInput: document.getElementById("camera-gallery-input"),
+    cameraIdleTip: document.getElementById("camera-idle-tip"),
+    cameraPreviewBox: document.getElementById("camera-preview-box"),
+    cameraPreviewImg: document.getElementById("camera-preview-img"),
+    cameraUploadBadge: document.getElementById("camera-upload-badge"),
+    cameraAiBadge: document.getElementById("camera-ai-badge"),
+    cameraAiResult: document.getElementById("camera-ai-result"),
+    cameraMatchesSection: document.getElementById("camera-matches-section"),
+    cameraMatchesList: document.getElementById("camera-matches-list"),
+    cameraManualSection: document.getElementById("camera-manual-section"),
+    cameraManualSearch: document.getElementById("camera-manual-search"),
+    cameraManualList: document.getElementById("camera-manual-list"),
+    cameraNewAction: document.getElementById("camera-new-action"),
+    cameraSaveAsNewBtn: document.getElementById("camera-save-as-new-btn"),
+    photoLightbox: document.getElementById("photo-lightbox"),
+    lightboxCloseBtn: document.getElementById("lightbox-close-btn"),
+    lightboxImg: document.getElementById("lightbox-img"),
+    lightboxCaption: document.getElementById("lightbox-caption"),
 
     // 数据管理弹窗
     openBackupBtn: document.getElementById("open-backup-btn"),
@@ -574,6 +620,7 @@
         note: item.note || "",
         source_url: item.sourceUrl || "",
         source_platform: item.sourcePlatform || "",
+        photo_url: item.photoUrl || "",
         visit_count: item.visitCount || 0,
         last_eaten_at: item.lastEatenAt || null,
         is_sample: Boolean(item.isSample),
@@ -597,6 +644,7 @@
         note: row.note,
         sourceUrl: row.source_url,
         sourcePlatform: row.source_platform,
+        photoUrl: row.photo_url,
         visitCount: row.visit_count,
         lastEatenAt: row.last_eaten_at,
         isSample: row.is_sample,
@@ -1129,6 +1177,7 @@
       const noteHtml = activeResult.note
         ? `<p class="note-callout">${escapeHtml(activeResult.note)}</p>`
         : "";
+      const photoHtml = renderFoodPhotoHtml(activeResult);
       const sourceLinkHtml = renderSourceLinkHtml(activeResult);
       const visitText =
         activeResult.visitCount > 0
@@ -1163,6 +1212,7 @@
             </div>
           </div>
 
+          ${photoHtml}
           ${scenesHtml}
           ${dishesHtml}
           ${noteHtml}
@@ -1415,6 +1465,7 @@
           : "";
 
         const noteHtml = item.note ? `<p class="card-note">${escapeHtml(item.note)}</p>` : "";
+        const photoHtml = renderFoodPhotoHtml(item);
         const sourceLinkHtml = renderSourceLinkHtml(item);
 
         let visitMeta = "未打卡";
@@ -1448,6 +1499,7 @@
               </div>
             </div>
 
+            ${photoHtml}
             ${scenesHtml}
             ${dishesHtml}
             ${noteHtml}
@@ -1733,10 +1785,350 @@
     }
   }
 
+  function renderEditorPhotoPreview() {
+    const url = sanitizeHttpUrl(dom.fieldPhotoUrl ? dom.fieldPhotoUrl.value : "");
+    if (!dom.editorPhotoPreviewWrap || !dom.editorPhotoPreviewImg) return;
+    if (url) {
+      dom.editorPhotoPreviewImg.src = url;
+      dom.editorPhotoPreviewWrap.classList.remove("is-hidden");
+    } else {
+      dom.editorPhotoPreviewImg.removeAttribute("src");
+      dom.editorPhotoPreviewWrap.classList.add("is-hidden");
+    }
+  }
+
+  /** 将用户拍摄/选择的图片端侧压缩为最大 1080px JPEG（约 80-160KB） */
+  function compressImageFile(file, maxEdge = 1080, quality = 0.82) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("读取图片失败"));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error("图片解码失败，请换一张常见格式照片"));
+        img.onload = () => {
+          let w = img.naturalWidth || img.width;
+          let h = img.naturalHeight || img.height;
+          if (w > maxEdge || h > maxEdge) {
+            const ratio = Math.min(maxEdge / w, maxEdge / h);
+            w = Math.max(1, Math.round(w * ratio));
+            h = Math.max(1, Math.round(h * ratio));
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#FAF8F5";
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+
+          const dataUrl = canvas.toDataURL("image/jpeg", quality);
+          canvas.toBlob(
+            (blob) => {
+              if (!blob) {
+                reject(new Error("图片压缩失败"));
+                return;
+              }
+              resolve({ blob, dataUrl, width: w, height: h });
+            },
+            "image/jpeg",
+            quality
+          );
+        };
+        img.src = String(reader.result || "");
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  /** 上传压缩后的图片到 Supabase Storage（food-photos 公共桶） */
+  async function uploadFoodPhotoBlob(blob) {
+    const objectPath = `photos/${Date.now()}_${Math.random().toString(36).slice(2, 7)}.jpg`;
+    const resp = await fetch(`${SUPABASE_CONFIG.url}/storage/v1/object/food-photos/${objectPath}`, {
+      method: "POST",
+      headers: {
+        apikey: SUPABASE_CONFIG.publishableKey,
+        "Content-Type": "image/jpeg",
+        "x-upsert": "true"
+      },
+      body: blob
+    });
+    if (!resp.ok) {
+      throw new Error(`上传失败 (${resp.status})`);
+    }
+    return `${SUPABASE_CONFIG.url}/storage/v1/object/public/food-photos/${objectPath}`;
+  }
+
+  /* ========================================================================
+     11.5 拍照识图快速打卡模块（摄像头/相册 + 智谱视觉 AI + 带图打卡）
+     ======================================================================== */
+  function openPhotoLightbox(url, caption = "") {
+    const safeUrl = sanitizeHttpUrl(url);
+    if (!safeUrl || !dom.photoLightbox) return;
+    dom.lightboxImg.src = safeUrl;
+    dom.lightboxCaption.textContent = caption;
+    dom.photoLightbox.hidden = false;
+    dom.photoLightbox.setAttribute("aria-hidden", "false");
+    document.body.classList.add("modal-open");
+  }
+
+  function closePhotoLightbox() {
+    if (!dom.photoLightbox) return;
+    dom.photoLightbox.hidden = true;
+    dom.photoLightbox.setAttribute("aria-hidden", "true");
+    dom.lightboxImg.removeAttribute("src");
+    if (dom.editorModal.hidden && dom.backupModal.hidden && dom.cameraModal.hidden) {
+      document.body.classList.remove("modal-open");
+    }
+  }
+
+  function resetCameraModalState() {
+    state.camera.photoUrl = "";
+    state.camera.aiResult = null;
+    state.camera.uploading = false;
+    state.camera.recognizing = false;
+
+    if (dom.cameraCaptureInput) dom.cameraCaptureInput.value = "";
+    if (dom.cameraGalleryInput) dom.cameraGalleryInput.value = "";
+    if (dom.cameraManualSearch) dom.cameraManualSearch.value = "";
+    if (dom.cameraIdleTip) dom.cameraIdleTip.classList.remove("is-hidden");
+    if (dom.cameraPreviewBox) dom.cameraPreviewBox.classList.add("is-hidden");
+    if (dom.cameraAiResult) {
+      dom.cameraAiResult.innerHTML = "";
+      dom.cameraAiResult.classList.add("is-hidden");
+    }
+    if (dom.cameraMatchesSection) dom.cameraMatchesSection.classList.add("is-hidden");
+    if (dom.cameraManualSection) dom.cameraManualSection.classList.add("is-hidden");
+    if (dom.cameraNewAction) dom.cameraNewAction.classList.add("is-hidden");
+  }
+
+  function openCameraModal() {
+    resetCameraModalState();
+    dom.cameraModal.hidden = false;
+    dom.cameraModal.setAttribute("aria-hidden", "false");
+    document.body.classList.add("modal-open");
+  }
+
+  function closeCameraModal() {
+    dom.cameraModal.hidden = true;
+    dom.cameraModal.setAttribute("aria-hidden", "true");
+    document.body.classList.remove("modal-open");
+  }
+
+  function renderCameraMatchRows(container, items) {
+    if (!container) return;
+    if (!items || items.length === 0) {
+      container.innerHTML = '<p class="label-note" style="margin:4px 0;">未找到对应食单，可直接点下方「存为新店并带图打卡」</p>';
+      return;
+    }
+    container.innerHTML = items
+      .map((item) => {
+        const icon = CUISINE_ICON_MAP[item.cuisine] || "🍽️";
+        const sub = item.visitCount > 0 ? `${item.cuisine} · 吃过 ${item.visitCount} 次` : `${item.cuisine} · ${STATUS_META[item.status].label}`;
+        return `
+          <div class="camera-match-row">
+            <div class="camera-match-info">
+              <span class="camera-match-icon" aria-hidden="true">${icon}</span>
+              <div class="camera-match-text">
+                <div class="camera-match-name">${escapeHtml(item.name)}</div>
+                <div class="camera-match-sub">${escapeHtml(sub)}</div>
+              </div>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" data-camera-checkin="${escapeHtml(item.id)}">
+              打卡并存图
+            </button>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  function renderCameraManualList() {
+    if (!dom.cameraManualList) return;
+    const kw = (dom.cameraManualSearch ? dom.cameraManualSearch.value : "").trim().toLowerCase();
+    const matchedIdsSet = new Set((state.camera.aiResult && state.camera.aiResult.matchedIds) || []);
+    const candidates = store.items
+      .filter((item) => {
+        if (item.status === "avoid") return false;
+        if (!kw && matchedIdsSet.has(item.id)) return false;
+        if (!kw) return true;
+        const hay = [item.name, item.cuisine, ...item.dishes, item.note].join(" ").toLowerCase();
+        return hay.includes(kw);
+      })
+      .slice(0, 6);
+    renderCameraMatchRows(dom.cameraManualList, candidates);
+  }
+
+  function handleCameraCheckInWithPhoto(itemId) {
+    const item = store.items.find((i) => i.id === itemId);
+    if (!item) return;
+
+    if (state.camera.photoUrl) {
+      item.photoUrl = state.camera.photoUrl;
+    }
+    closeCameraModal();
+    handleCheckIn(itemId, false);
+  }
+
+  function handleCameraSaveAsNew() {
+    const ai = state.camera.aiResult;
+    const photoUrl = state.camera.photoUrl;
+    closeCameraModal();
+    openEditorModal(null);
+
+    state.editor.autoCheckInOnSave = true;
+    dom.editorSubmitBtn.textContent = "保存并今日打卡";
+
+    if (photoUrl) {
+      dom.fieldPhotoUrl.value = photoUrl;
+      renderEditorPhotoPreview();
+    }
+
+    if (ai) {
+      if (ai.suggestedName) dom.fieldName.value = ai.suggestedName;
+      state.editor.status = "favorite";
+      state.editor.rating = 4;
+      state.editor.cuisine = CUISINE_ICON_MAP[ai.cuisine] ? ai.cuisine : "其他风味";
+      state.editor.scenes = new Set(Array.isArray(ai.scenes) && ai.scenes.length ? ai.scenes.filter((s) => SCENES.includes(s)) : ["堂食"]);
+      dom.fieldDishes.value = Array.isArray(ai.dishes) ? ai.dishes.join("、") : "";
+      dom.fieldNote.value = ai.note || "";
+
+      renderEditorStatusButtons();
+      renderEditorStars();
+      renderEditorCuisineGrid();
+      renderEditorScenes();
+      renderDishesPreview();
+    }
+  }
+
+  async function processCameraSelectedFile(file) {
+    if (!file) return;
+    dom.cameraIdleTip.classList.add("is-hidden");
+    dom.cameraPreviewBox.classList.remove("is-hidden");
+    dom.cameraAiResult.classList.add("is-hidden");
+    dom.cameraMatchesSection.classList.add("is-hidden");
+    dom.cameraManualSection.classList.remove("is-hidden");
+    dom.cameraNewAction.classList.remove("is-hidden");
+
+    dom.cameraUploadBadge.className = "camera-pill";
+    dom.cameraUploadBadge.textContent = "正在压缩图片…";
+    dom.cameraAiBadge.className = "camera-pill is-accent";
+    dom.cameraAiBadge.textContent = "准备 AI 识图…";
+
+    let compressed;
+    try {
+      compressed = await compressImageFile(file, 1080, 0.82);
+      dom.cameraPreviewImg.src = compressed.dataUrl;
+    } catch (err) {
+      dom.cameraUploadBadge.className = "camera-pill is-warn";
+      dom.cameraUploadBadge.textContent = err.message || "图片处理失败";
+      return;
+    }
+
+    renderCameraManualList();
+
+    // 并行执行：1) 上传到 Supabase Storage 存图；2) 调用智谱视觉云函数识别匹配
+    state.camera.uploading = true;
+    dom.cameraUploadBadge.textContent = "正在存图到云端…";
+    const uploadPromise = uploadFoodPhotoBlob(compressed.blob)
+      .then((publicUrl) => {
+        state.camera.photoUrl = publicUrl;
+        dom.cameraUploadBadge.className = "camera-pill is-ok";
+        dom.cameraUploadBadge.textContent = "✓ 实拍图已上传云端";
+      })
+      .catch((err) => {
+        console.warn("上传美食图片失败：", err);
+        dom.cameraUploadBadge.className = "camera-pill is-warn";
+        dom.cameraUploadBadge.textContent = "存图失败（仍可文字打卡）";
+      })
+      .finally(() => {
+        state.camera.uploading = false;
+      });
+
+    state.camera.recognizing = true;
+    dom.cameraAiBadge.textContent = "✨ 智谱 AI 识图中…";
+    const catalogBrief = store.items
+      .filter((i) => i.status !== "avoid")
+      .slice(0, 80)
+      .map((i) => ({
+        id: i.id,
+        name: i.name,
+        cuisine: i.cuisine,
+        dishes: i.dishes,
+        status: i.status
+      }));
+
+    const aiPromise = fetch(`${SUPABASE_CONFIG.url}/functions/v1/recognize-food-photo`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        apikey: SUPABASE_CONFIG.publishableKey
+      },
+      body: JSON.stringify({
+        imageBase64: compressed.dataUrl,
+        catalog: catalogBrief
+      })
+    })
+      .then((r) => r.json())
+      .then((res) => {
+        if (res && res.ok && res.data) {
+          state.camera.aiResult = res.data;
+          dom.cameraAiBadge.className = "camera-pill is-ok";
+          dom.cameraAiBadge.textContent = "✓ AI 识别完成";
+
+          const dishesHtml = res.data.dishes && res.data.dishes.length
+            ? `<div class="dishes-block"><span class="dishes-label">识别菜品</span>${res.data.dishes
+                .map((d) => `<span class="dish-pill">${escapeHtml(d)}</span>`)
+                .join("")}</div>`
+            : "";
+
+          dom.cameraAiResult.innerHTML = `
+            <div class="camera-ai-head">
+              <span class="camera-ai-title">✨ ${escapeHtml(res.data.dishSummary || res.data.suggestedName)}</span>
+              <span class="mini-tag">${CUISINE_ICON_MAP[res.data.cuisine] || "🍽️"} ${escapeHtml(res.data.cuisine)}</span>
+            </div>
+            ${dishesHtml}
+            ${res.data.note ? `<p class="camera-ai-note">${escapeHtml(res.data.note)}</p>` : ""}
+          `;
+          dom.cameraAiResult.classList.remove("is-hidden");
+
+          const matchedItems = (res.data.matchedIds || [])
+            .map((id) => store.items.find((i) => i.id === id))
+            .filter(Boolean);
+
+          if (matchedItems.length > 0) {
+            dom.cameraMatchesSection.classList.remove("is-hidden");
+            renderCameraMatchRows(dom.cameraMatchesList, matchedItems);
+          } else {
+            dom.cameraMatchesSection.classList.add("is-hidden");
+          }
+          renderCameraManualList();
+        } else {
+          dom.cameraAiBadge.className = "camera-pill is-warn";
+          dom.cameraAiBadge.textContent = res && res.code === "MISSING_API_KEY" ? "待配置智谱 Key" : "识图暂不可用";
+          dom.cameraAiResult.innerHTML = `<p class="camera-ai-warn">${escapeHtml((res && res.error) || "暂无法自动识图，请直接从下方选择店铺完成带图打卡")}</p>`;
+          dom.cameraAiResult.classList.remove("is-hidden");
+        }
+      })
+      .catch((err) => {
+        console.warn("调用识图云函数失败：", err);
+        dom.cameraAiBadge.className = "camera-pill is-warn";
+        dom.cameraAiBadge.textContent = "网络异常";
+        dom.cameraAiResult.innerHTML = '<p class="camera-ai-warn">连接识图服务超时，请直接从下方手动选店完成带图打卡。</p>';
+        dom.cameraAiResult.classList.remove("is-hidden");
+      })
+      .finally(() => {
+        state.camera.recognizing = false;
+      });
+
+    await Promise.allSettled([uploadPromise, aiPromise]);
+  }
+
   function openEditorModal(itemToEdit = null, options = {}) {
     dom.fieldNameError.classList.add("is-hidden");
     setImportStatus("");
+    state.editor.autoCheckInOnSave = false;
     if (dom.importRawInput) dom.importRawInput.value = "";
+    if (dom.editorPhotoStatus) dom.editorPhotoStatus.textContent = "";
 
     if (itemToEdit) {
       state.editor.mode = "edit";
@@ -1757,6 +2149,7 @@
       dom.fieldNote.value = itemToEdit.note || "";
       dom.fieldSourceUrl.value = itemToEdit.sourceUrl || "";
       dom.fieldSourcePlatform.value = itemToEdit.sourcePlatform || "";
+      if (dom.fieldPhotoUrl) dom.fieldPhotoUrl.value = itemToEdit.photoUrl || "";
     } else {
       state.editor.mode = "create";
       state.editor.editingId = null;
@@ -1776,6 +2169,7 @@
       dom.fieldNote.value = "";
       dom.fieldSourceUrl.value = "";
       dom.fieldSourcePlatform.value = "";
+      if (dom.fieldPhotoUrl) dom.fieldPhotoUrl.value = "";
     }
 
     renderEditorStatusButtons();
@@ -1783,6 +2177,7 @@
     renderEditorCuisineGrid();
     renderEditorScenes();
     renderDishesPreview();
+    renderEditorPhotoPreview();
 
     dom.editorModal.hidden = false;
     dom.editorModal.setAttribute("aria-hidden", "false");
@@ -1822,6 +2217,7 @@
     const sourcePlatform = sourceUrl
       ? (dom.fieldSourcePlatform.value.trim() || detectSourcePlatform("", sourceUrl))
       : "";
+    const photoUrl = sanitizeHttpUrl(dom.fieldPhotoUrl ? dom.fieldPhotoUrl.value : "");
 
     const payload = {
       name: name.slice(0, 40),
@@ -1835,6 +2231,7 @@
       note: dom.fieldNote.value.trim().slice(0, 200),
       sourceUrl,
       sourcePlatform,
+      photoUrl,
       updatedAt: now
     };
 
@@ -1855,20 +2252,30 @@
         showToast(`已更新「${target.name}」`);
       }
     } else {
+      const shouldAutoCheckIn = Boolean(state.editor.autoCheckInOnSave);
+      const todayStr = getLocalDateStr(0);
       const newItem = {
         id: generateId(),
         ...payload,
-        visitCount: 0,
-        lastEatenAt: null,
+        visitCount: shouldAutoCheckIn ? 1 : 0,
+        lastEatenAt: shouldAutoCheckIn ? todayStr : null,
         isSample: false,
         createdAt: now
       };
       store.items.unshift(newItem);
+      if (shouldAutoCheckIn) {
+        store.todayDecision = { date: todayStr, id: newItem.id, name: newItem.name };
+      }
       saveStore(store);
       closeEditorModal();
       renderAll();
       CloudSync.upsertItems(newItem);
-      showToast(`已收藏「${newItem.name}」✨`);
+      if (shouldAutoCheckIn) {
+        CloudSync.saveTodayDecision(store.todayDecision);
+        showToast(`已收藏并完成今日打卡「${newItem.name}」🎉`);
+      } else {
+        showToast(`已收藏「${newItem.name}」✨`);
+      }
     }
   }
 
@@ -2267,8 +2674,81 @@
       }
     });
 
-    // 新增 / 编辑抽屉与链接智能导入交互
+    // 新增 / 编辑抽屉、拍照识图打卡与链接智能导入交互
     dom.openEditorFab.addEventListener("click", () => openEditorModal(null));
+    if (dom.openCameraBtn) {
+      dom.openCameraBtn.addEventListener("click", openCameraModal);
+    }
+    if (dom.cameraCloseBtn) {
+      dom.cameraCloseBtn.addEventListener("click", closeCameraModal);
+    }
+    if (dom.cameraModal) {
+      dom.cameraModal.addEventListener("click", (e) => {
+        if (e.target === dom.cameraModal) closeCameraModal();
+        const checkBtn = e.target.closest("[data-camera-checkin]");
+        if (checkBtn) {
+          handleCameraCheckInWithPhoto(checkBtn.dataset.cameraCheckin);
+        }
+      });
+    }
+    if (dom.cameraCaptureInput) {
+      dom.cameraCaptureInput.addEventListener("change", (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (f) processCameraSelectedFile(f);
+      });
+    }
+    if (dom.cameraGalleryInput) {
+      dom.cameraGalleryInput.addEventListener("change", (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (f) processCameraSelectedFile(f);
+      });
+    }
+    if (dom.cameraManualSearch) {
+      dom.cameraManualSearch.addEventListener("input", renderCameraManualList);
+    }
+    if (dom.cameraSaveAsNewBtn) {
+      dom.cameraSaveAsNewBtn.addEventListener("click", handleCameraSaveAsNew);
+    }
+    if (dom.editorPhotoInput) {
+      dom.editorPhotoInput.addEventListener("change", async (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (!f) return;
+        if (dom.editorPhotoStatus) dom.editorPhotoStatus.textContent = "正在压缩上传…";
+        try {
+          const compressed = await compressImageFile(f, 1080, 0.82);
+          const url = await uploadFoodPhotoBlob(compressed.blob);
+          dom.fieldPhotoUrl.value = url;
+          renderEditorPhotoPreview();
+          if (dom.editorPhotoStatus) dom.editorPhotoStatus.textContent = "已上传 ✓";
+        } catch (err) {
+          if (dom.editorPhotoStatus) dom.editorPhotoStatus.textContent = err.message || "上传失败";
+        } finally {
+          dom.editorPhotoInput.value = "";
+        }
+      });
+    }
+    if (dom.editorPhotoRemoveBtn) {
+      dom.editorPhotoRemoveBtn.addEventListener("click", () => {
+        dom.fieldPhotoUrl.value = "";
+        renderEditorPhotoPreview();
+        if (dom.editorPhotoStatus) dom.editorPhotoStatus.textContent = "";
+      });
+    }
+    // 卡片与抽签结果图片点击放大灯箱
+    document.addEventListener("click", (e) => {
+      const zoomBtn = e.target.closest("[data-zoom-photo]");
+      if (zoomBtn) {
+        openPhotoLightbox(zoomBtn.dataset.zoomPhoto, zoomBtn.dataset.zoomCaption || "");
+      }
+    });
+    if (dom.lightboxCloseBtn) {
+      dom.lightboxCloseBtn.addEventListener("click", closePhotoLightbox);
+    }
+    if (dom.photoLightbox) {
+      dom.photoLightbox.addEventListener("click", (e) => {
+        if (e.target === dom.photoLightbox) closePhotoLightbox();
+      });
+    }
     if (dom.quickImportBtn) {
       dom.quickImportBtn.addEventListener("click", () => readClipboardAndParse(true));
     }
@@ -2369,6 +2849,11 @@
     // 全局 Escape 键关闭弹窗
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Escape") return;
+      if (dom.photoLightbox && !dom.photoLightbox.hidden) {
+        closePhotoLightbox();
+        return;
+      }
+      if (dom.cameraModal && !dom.cameraModal.hidden) closeCameraModal();
       if (!dom.editorModal.hidden) closeEditorModal();
       if (!dom.backupModal.hidden) closeBackupModal();
     });
