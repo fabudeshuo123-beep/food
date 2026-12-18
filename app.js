@@ -16,7 +16,7 @@
     publishableKey: "sb_publishable_aQpFA74D6supzHa18iZ5-w_ErJxzKIi"
   };
 
-  const CUISINES = [
+  const SHOP_CUISINES = [
     { name: "中餐炒菜", icon: "🥢" },
     { name: "面食粉面", icon: "🍜" },
     { name: "火锅烤肉", icon: "🍲" },
@@ -27,7 +27,46 @@
     { name: "其他风味", icon: "🍽️" }
   ];
 
-  const CUISINE_ICON_MAP = Object.fromEntries(CUISINES.map((c) => [c.name, c.icon]));
+  // 保持兼容别名
+  const CUISINES = SHOP_CUISINES;
+
+  const DISH_CATEGORIES = [
+    { name: "水果", icon: "🍓", pool: "treat", defaultScenes: ["一人食", "外卖"] },
+    { name: "河鲜海鲜硬菜", icon: "🦀", pool: "meal", defaultScenes: ["晚餐", "聚餐", "堂食"] },
+    { name: "家常下饭小炒", icon: "🌶️", pool: "meal", defaultScenes: ["午餐", "晚餐", "堂食"] },
+    { name: "夜宵烧烤", icon: "🍢", pool: "meal", defaultScenes: ["宵夜", "聚餐", "外卖"] },
+    { name: "主食粉面", icon: "🍜", pool: "meal", defaultScenes: ["午餐", "一人食", "外卖"] },
+    { name: "甜品饮品", icon: "🍰", pool: "treat", defaultScenes: ["一人食", "外卖"] }
+  ];
+
+  const SHOP_CUISINE_ICON_MAP = Object.fromEntries(SHOP_CUISINES.map((c) => [c.name, c.icon]));
+  const DISH_CATEGORY_ICON_MAP = Object.fromEntries(DISH_CATEGORIES.map((c) => [c.name, c.icon]));
+  const DISH_CATEGORY_MAP = Object.fromEntries(DISH_CATEGORIES.map((c) => [c.name, c]));
+  const CUISINE_ICON_MAP = { ...SHOP_CUISINE_ICON_MAP, ...DISH_CATEGORY_ICON_MAP };
+
+  const DISH_MEAL_CATEGORIES = DISH_CATEGORIES.filter((c) => c.pool === "meal");
+  const DISH_TREAT_CATEGORIES = DISH_CATEGORIES.filter((c) => c.pool === "treat");
+  const DISH_MEAL_CATEGORY_SET = new Set(DISH_MEAL_CATEGORIES.map((c) => c.name));
+  const DISH_TREAT_CATEGORY_SET = new Set(DISH_TREAT_CATEGORIES.map((c) => c.name));
+
+  /** 将旧分类名智能映射到最贴合的菜品/水果大类 */
+  function mapToDishCategory(rawCuisine) {
+    if (DISH_CATEGORY_ICON_MAP[rawCuisine]) return rawCuisine;
+    if (rawCuisine === "饮品甜点") return "甜品饮品";
+    if (rawCuisine === "面食粉面") return "主食粉面";
+    if (rawCuisine === "小吃快餐") return "夜宵烧烤";
+    return "家常下饭小炒";
+  }
+
+  /** 将菜品大类名映射回最贴合的店铺菜系 */
+  function mapToShopCuisine(rawCuisine) {
+    if (SHOP_CUISINE_ICON_MAP[rawCuisine]) return rawCuisine;
+    if (rawCuisine === "水果" || rawCuisine === "甜品饮品") return "饮品甜点";
+    if (rawCuisine === "主食粉面") return "面食粉面";
+    if (rawCuisine === "夜宵烧烤") return "小吃快餐";
+    if (rawCuisine === "河鲜海鲜硬菜" || rawCuisine === "家常下饭小炒") return "中餐炒菜";
+    return "其他风味";
+  }
 
   const SCENES = ["早餐", "午餐", "晚餐", "宵夜", "一人食", "聚餐", "堂食", "外卖"];
 
@@ -93,6 +132,16 @@
   /** 生成轻量唯一 ID */
   function generateId() {
     return `fg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+
+  /** 将批量菜品/水果名称输入拆分为去重列表（最多一次 25 条） */
+  function parseBatchNamesInput(raw) {
+    if (!raw || typeof raw !== "string") return [];
+    const tokens = raw
+      .split(/[、,，;\n]+|\s+/)
+      .map((s) => s.trim().slice(0, 40))
+      .filter(Boolean);
+    return Array.from(new Set(tokens)).slice(0, 25);
   }
 
   /** 将必点菜输入字符串解析为去重标签数组 */
@@ -284,7 +333,12 @@
     const name = String(raw.name ?? "").trim().slice(0, 40);
     if (!name) return null;
 
-    const cuisine = CUISINE_ICON_MAP[raw.cuisine] ? raw.cuisine : "其他风味";
+    const rawEntryType = raw.entryType ?? raw.entry_type;
+    const entryType = rawEntryType === "dish" ? "dish" : "shop";
+    const cuisine =
+      entryType === "dish"
+        ? mapToDishCategory(raw.cuisine)
+        : (SHOP_CUISINE_ICON_MAP[raw.cuisine] ? raw.cuisine : "其他风味");
     const status = STATUS_META[raw.status] ? raw.status : "wishlist";
     const ratingNum = Number(raw.rating);
     const rating = Number.isFinite(ratingNum) ? Math.max(0, Math.min(5, Math.round(ratingNum))) : 0;
@@ -319,6 +373,7 @@
 
     return {
       id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : generateId(),
+      entryType,
       name,
       cuisine,
       scenes,
@@ -386,18 +441,20 @@
   const state = {
     activeView: "picker", // picker | library
     picker: {
+      mode: "shop", // shop | dish_meal | dish_treat
       scenes: new Set(),
       cuisine: "all",
       budget: "all",
       statusScope: "playable", // playable | favorite | wishlist
       avoidRecent: true,
       isRolling: false,
-      resultId: null, // 当前揭晓卡片对应的店铺 ID
+      resultId: null, // 当前揭晓卡片对应的条目 ID
       resultCheckedInJustNow: false,
       sessionSeenIds: new Set(),
       rollTimer: null
     },
     library: {
+      mode: "shop", // shop | dish
       query: "",
       status: "all", // all | wishlist | favorite | avoid
       cuisine: "all",
@@ -405,10 +462,11 @@
     },
     editor: {
       mode: "create", // create | edit
+      entryType: "shop", // shop | dish
       editingId: null,
       status: "wishlist",
       rating: 0,
-      cuisine: CUISINES[0].name,
+      cuisine: SHOP_CUISINES[0].name,
       scenes: new Set(),
       autoCheckInOnSave: false
     },
@@ -434,15 +492,24 @@
     // 视图一：今日吃什么
     pickerPoolSummary: document.getElementById("picker-pool-summary"),
     todayPickedBanner: document.getElementById("today-picked-banner"),
+    pickerModeTabs: document.getElementById("picker-mode-tabs"),
+    pickerScenesRow: document.getElementById("picker-scenes-row"),
     pickerSceneChips: document.getElementById("picker-scene-chips"),
     pickerResetBtn: document.getElementById("picker-reset-btn"),
+    pickerSelectsRow: document.getElementById("picker-selects-row"),
+    pickerCuisineLabel: document.getElementById("picker-cuisine-label"),
     pickerCuisineSelect: document.getElementById("picker-cuisine-select"),
+    pickerBudgetField: document.getElementById("picker-budget-field"),
     pickerBudgetSelect: document.getElementById("picker-budget-select"),
     pickerStatusSelect: document.getElementById("picker-status-select"),
     pickerAvoidRecent: document.getElementById("picker-avoid-recent"),
     slotStage: document.getElementById("slot-stage"),
 
     // 视图二：美食攻略库
+    libraryDesc: document.getElementById("library-desc"),
+    libraryModeTabs: document.getElementById("library-mode-tabs"),
+    libShopCount: document.getElementById("lib-shop-count"),
+    libDishCount: document.getElementById("lib-dish-count"),
     sampleBanner: document.getElementById("sample-banner"),
     sampleBannerCopy: document.getElementById("sample-banner-copy"),
     clearSamplesBannerBtn: document.getElementById("clear-samples-banner-btn"),
@@ -455,6 +522,7 @@
 
     // 抽屉编辑表单与链接智能导入
     openEditorFab: document.getElementById("open-editor-fab"),
+    fabBtnLabel: document.getElementById("fab-btn-label"),
     openCameraBtn: document.getElementById("open-camera-btn"),
     quickImportBtn: document.getElementById("quick-import-btn"),
     editorModal: document.getElementById("editor-modal"),
@@ -463,6 +531,7 @@
     editorCancelBtn: document.getElementById("editor-cancel-btn"),
     editorSubmitBtn: document.getElementById("editor-submit-btn"),
     foodForm: document.getElementById("food-form"),
+    fieldEntryTypeGroup: document.getElementById("field-entry-type-group"),
     editorImportBox: document.getElementById("editor-import-box"),
     importRawInput: document.getElementById("import-raw-input"),
     importPasteBtn: document.getElementById("import-paste-btn"),
@@ -470,8 +539,12 @@
     importParseStatus: document.getElementById("import-parse-status"),
     fieldId: document.getElementById("field-id"),
     fieldSourcePlatform: document.getElementById("field-source-platform"),
+    fieldNameLabelText: document.getElementById("field-name-label-text"),
+    fieldNameBatchHint: document.getElementById("field-name-batch-hint"),
     fieldName: document.getElementById("field-name"),
+    fieldBatchPreview: document.getElementById("field-batch-preview"),
     fieldNameError: document.getElementById("field-name-error"),
+    fieldCuisineLabelText: document.getElementById("field-cuisine-label-text"),
     fieldStatusGroup: document.getElementById("field-status-group"),
     fieldRatingPicker: document.getElementById("field-rating-picker"),
     ratingTextHint: document.getElementById("rating-text-hint"),
@@ -481,6 +554,7 @@
     fieldLocation: document.getElementById("field-location"),
     fieldDishes: document.getElementById("field-dishes"),
     fieldDishesPreview: document.getElementById("field-dishes-preview"),
+    fieldNoteLabelText: document.getElementById("field-note-label-text"),
     fieldNote: document.getElementById("field-note"),
     fieldSourceUrl: document.getElementById("field-source-url"),
     fieldPhotoUrl: document.getElementById("field-photo-url"),
@@ -508,6 +582,7 @@
     cameraManualList: document.getElementById("camera-manual-list"),
     cameraNewAction: document.getElementById("camera-new-action"),
     cameraSaveAsNewBtn: document.getElementById("camera-save-as-new-btn"),
+    cameraSaveAsDishBtn: document.getElementById("camera-save-as-dish-btn"),
     photoLightbox: document.getElementById("photo-lightbox"),
     lightboxCloseBtn: document.getElementById("lightbox-close-btn"),
     lightboxImg: document.getElementById("lightbox-img"),
@@ -609,6 +684,7 @@
     function itemToRow(item) {
       return {
         id: item.id,
+        entry_type: item.entryType === "dish" ? "dish" : "shop",
         name: item.name,
         cuisine: item.cuisine,
         scenes: Array.isArray(item.scenes) ? item.scenes : [],
@@ -633,6 +709,7 @@
       if (!row || typeof row !== "object") return null;
       return sanitizeItem({
         id: row.id,
+        entryType: row.entry_type || "shop",
         name: row.name,
         cuisine: row.cuisine,
         scenes: row.scenes,
@@ -1008,16 +1085,66 @@
     return true;
   }
 
-  /** 根据当前筛选条件计算候选池（始终排除避雷项） */
+  /** 判断条目是否属于当前选中的抽签池（好店 / 正餐菜品 / 水果甜品） */
+  function matchesPickerMode(item, mode) {
+    if (mode === "shop") return item.entryType !== "dish";
+    if (mode === "dish_meal") return item.entryType === "dish" && DISH_MEAL_CATEGORY_SET.has(item.cuisine);
+    if (mode === "dish_treat") return item.entryType === "dish" && DISH_TREAT_CATEGORY_SET.has(item.cuisine);
+    return true;
+  }
+
+  /** 根据抽签模式返回自然文案配置 */
+  function getPickerModeCopy(mode) {
+    if (mode === "dish_meal") {
+      return {
+        unit: "道",
+        noun: "菜品",
+        idleTitle: "今天想吃哪道菜？",
+        startBtn: "帮我挑一道",
+        rerollBtn: "换一道",
+        checkInBtn: "就吃这个（打卡）",
+        rollingLabel: "正在为你挑选今日想吃的菜…",
+        onlyOne: " · 当前条件仅此一道",
+        addFirst: "+ 添第一道菜"
+      };
+    }
+    if (mode === "dish_treat") {
+      return {
+        unit: "款",
+        noun: "水果/甜品",
+        idleTitle: "今天吃点什么水果或甜品？",
+        startBtn: "帮我挑一款",
+        rerollBtn: "换一款",
+        checkInBtn: "就吃这个（打卡）",
+        rollingLabel: "正在为你挑选今日水果与甜品…",
+        onlyOne: " · 当前条件仅此一款",
+        addFirst: "+ 添第一款水果/甜品"
+      };
+    }
+    return {
+      unit: "家",
+      noun: "好店",
+      idleTitle: "今天去哪家吃好？",
+      startBtn: "帮我挑一家",
+      rerollBtn: "换一家",
+      checkInBtn: "就吃这家（打卡）",
+      rollingLabel: "正在为你挑选今日好店…",
+      onlyOne: " · 当前条件仅此一家",
+      addFirst: "+ 记下第一家"
+    };
+  }
+
+  /** 根据当前筛选条件计算候选池（始终排除避雷项，并严格按抽签池隔离） */
   function getPickerCandidates(overrideIgnoreRecent = false) {
-    const { scenes, cuisine, budget, statusScope, avoidRecent } = state.picker;
+    const { mode, scenes, cuisine, budget, statusScope, avoidRecent } = state.picker;
     return store.items.filter((item) => {
+      if (!matchesPickerMode(item, mode)) return false;
       // 避雷项天然不参与「今日吃什么」
       if (item.status === "avoid") return false;
       if (statusScope === "favorite" && item.status !== "favorite") return false;
       if (statusScope === "wishlist" && item.status !== "wishlist") return false;
       if (cuisine !== "all" && item.cuisine !== cuisine) return false;
-      if (!matchesBudget(item.budget, budget)) return false;
+      if (mode === "shop" && !matchesBudget(item.budget, budget)) return false;
 
       if (scenes.size > 0) {
         const hit = item.scenes.some((s) => scenes.has(s));
@@ -1034,7 +1161,12 @@
 
   function hasActivePickerFilters() {
     const p = state.picker;
-    return p.scenes.size > 0 || p.cuisine !== "all" || p.budget !== "all" || p.statusScope !== "playable";
+    return (
+      p.scenes.size > 0 ||
+      p.cuisine !== "all" ||
+      (p.mode === "shop" && p.budget !== "all") ||
+      p.statusScope !== "playable"
+    );
   }
 
   function cancelSlotRoll() {
@@ -1102,14 +1234,19 @@
   }
 
   function renderSlotRollingFrame(item) {
+    const copy = getPickerModeCopy(state.picker.mode);
     const icon = CUISINE_ICON_MAP[item.cuisine] || "🍽️";
     const metaParts = [item.cuisine];
-    if (item.budget) metaParts.push(`人均 ¥${item.budget}`);
-    if (item.location) metaParts.push(item.location);
+    if (item.entryType !== "dish") {
+      if (item.budget) metaParts.push(`人均 ¥${item.budget}`);
+      if (item.location) metaParts.push(item.location);
+    } else if (item.note) {
+      metaParts.push(item.note.slice(0, 18));
+    }
 
     dom.slotStage.innerHTML = `
       <div class="slot-rolling">
-        <span class="slot-rolling-label">正在为你挑选今日好味…</span>
+        <span class="slot-rolling-label">${escapeHtml(copy.rollingLabel)}</span>
         <div class="slot-window">
           <div class="slot-reel-item">
             <span class="slot-reel-icon" aria-hidden="true">${icon}</span>
@@ -1126,18 +1263,20 @@
   function renderSlotStage() {
     if (state.picker.isRolling) return;
 
+    const mode = state.picker.mode;
+    const copy = getPickerModeCopy(mode);
     const candidates = getPickerCandidates();
     const candidatesIgnoringRecent = getPickerCandidates(true);
     const hiddenByRecentCount = Math.max(0, candidatesIgnoringRecent.length - candidates.length);
-    const playableTotal = store.items.filter((i) => i.status !== "avoid").length;
+    const playableTotal = store.items.filter((i) => matchesPickerMode(i, mode) && i.status !== "avoid").length;
 
     // 更新顶部候选统计文案
     if (playableTotal === 0) {
-      dom.pickerPoolSummary.textContent = "目前还没有可抽选的美食，先点击右下角「记一家」吧";
+      dom.pickerPoolSummary.textContent = `当前池子里还没有${copy.noun}，先点击右下角添一笔吧`;
     } else if (hiddenByRecentCount > 0) {
-      dom.pickerPoolSummary.textContent = `当前条件匹配 ${candidates.length} 家（已避开近 3 天吃过的 ${hiddenByRecentCount} 家）`;
+      dom.pickerPoolSummary.textContent = `当前条件匹配 ${candidates.length} ${copy.unit}${copy.noun}（已避开近 3 天吃过的 ${hiddenByRecentCount} ${copy.unit}）`;
     } else {
-      dom.pickerPoolSummary.textContent = `当前条件匹配 ${candidates.length} 家可吃美食`;
+      dom.pickerPoolSummary.textContent = `当前条件匹配 ${candidates.length} ${copy.unit}可选${copy.noun}`;
     }
 
     // 控制重置筛选按钮显示
@@ -1152,40 +1291,50 @@
       dom.todayPickedBanner.classList.add("is-hidden");
     }
 
-    // 优先展示已揭晓的结果卡片（若该店铺仍在库中且不是避雷）
+    // 优先展示已揭晓的结果卡片（若该条目仍在库中且符合当前抽签池且不是避雷）
     const activeResult = state.picker.resultId
-      ? store.items.find((i) => i.id === state.picker.resultId && i.status !== "avoid")
+      ? store.items.find((i) => i.id === state.picker.resultId && i.status !== "avoid" && matchesPickerMode(i, mode))
       : null;
 
     if (activeResult) {
+      const isDish = activeResult.entryType === "dish";
       const icon = CUISINE_ICON_MAP[activeResult.cuisine] || "🍽️";
       const statusInfo = STATUS_META[activeResult.status];
-      const budgetHtml = activeResult.budget
-        ? `<span class="budget-text">人均 ¥${activeResult.budget}</span>`
-        : "<span>人均未填</span>";
-      const locationHtml = activeResult.location
-        ? `<span class="meta-dot">·</span><span>${escapeHtml(activeResult.location)}</span>`
-        : "";
+      const statusLabel = isDish && activeResult.status === "favorite" ? "常吃" : statusInfo.label;
+
+      const metaExtraHtml = isDish
+        ? `<span class="meta-dot">·</span><span>${escapeHtml(activeResult.cuisine)}清单</span>`
+        : `
+          <span class="meta-dot">·</span>
+          <span>${escapeHtml(activeResult.cuisine)}</span>
+          <span class="meta-dot">·</span>
+          ${activeResult.budget ? `<span class="budget-text">人均 ¥${activeResult.budget}</span>` : "<span>人均未填</span>"}
+          ${activeResult.location ? `<span class="meta-dot">·</span><span>${escapeHtml(activeResult.location)}</span>` : ""}
+        `;
+
       const scenesHtml = activeResult.scenes.length
         ? `<div class="tag-row">${activeResult.scenes.map((s) => `<span class="mini-tag">${escapeHtml(s)}</span>`).join("")}</div>`
         : "";
-      const dishesHtml = activeResult.dishes.length
-        ? `<div class="dishes-block"><span class="dishes-label">必点</span>${activeResult.dishes
-            .map((d) => `<span class="dish-pill">${escapeHtml(d)}</span>`)
-            .join("")}</div>`
-        : "";
+      const dishesHtml =
+        !isDish && activeResult.dishes.length
+          ? `<div class="dishes-block"><span class="dishes-label">必点</span>${activeResult.dishes
+              .map((d) => `<span class="dish-pill">${escapeHtml(d)}</span>`)
+              .join("")}</div>`
+          : "";
       const noteHtml = activeResult.note
         ? `<p class="note-callout">${escapeHtml(activeResult.note)}</p>`
         : "";
       const photoHtml = renderFoodPhotoHtml(activeResult);
-      const sourceLinkHtml = renderSourceLinkHtml(activeResult);
+      const sourceLinkHtml = isDish ? "" : renderSourceLinkHtml(activeResult);
       const visitText =
         activeResult.visitCount > 0
           ? `已吃过 ${activeResult.visitCount} 次${activeResult.lastEatenAt ? ` · ${formatLastEaten(activeResult.lastEatenAt)}` : ""}`
-          : "还没去过，趁今天去拔草吧";
+          : isDish
+            ? "还没打卡过，今天就安排它吧"
+            : "还没去过，趁今天去拔草吧";
 
-      const onlyOneNote = candidates.length <= 1 ? " · 当前条件仅此一家" : "";
-      const checkInBtnLabel = state.picker.resultCheckedInJustNow ? "今日已打卡 ✓" : "就吃这家（打卡）";
+      const onlyOneNote = candidates.length <= 1 ? copy.onlyOne : "";
+      const checkInBtnLabel = state.picker.resultCheckedInJustNow ? "今日已打卡 ✓" : copy.checkInBtn;
 
       dom.slotStage.innerHTML = `
         <div class="slot-result">
@@ -1199,15 +1348,11 @@
             <div class="result-title-group">
               <div class="result-title-line">
                 <h3 class="result-name">${escapeHtml(activeResult.name)}</h3>
-                <span class="status-badge ${statusInfo.cls}">${statusInfo.label}</span>
+                <span class="status-badge ${statusInfo.cls}">${statusLabel}</span>
               </div>
               <div class="meta-inline-row">
                 ${renderStarsHtml(activeResult.rating)}
-                <span class="meta-dot">·</span>
-                <span>${escapeHtml(activeResult.cuisine)}</span>
-                <span class="meta-dot">·</span>
-                ${budgetHtml}
-                ${locationHtml}
+                ${metaExtraHtml}
               </div>
             </div>
           </div>
@@ -1222,7 +1367,7 @@
             <span class="visit-stat">${escapeHtml(visitText)}</span>
             <div class="result-actions">
               <button type="button" class="btn btn-secondary" id="slot-reroll-btn" ${candidates.length === 0 ? "disabled" : ""}>
-                换一家
+                ${copy.rerollBtn}
               </button>
               <button type="button" class="btn btn-primary" id="slot-checkin-btn" data-checkin-id="${escapeHtml(activeResult.id)}">
                 ${checkInBtnLabel}
@@ -1236,17 +1381,17 @@
 
     // 空候选态处理
     if (candidates.length === 0) {
-      let emptyTitle = "当前条件下没有可选的店";
-      let emptySub = "可以放宽筛选条件，或添加一家新店到攻略库。";
+      let emptyTitle = `当前条件下没有可选的${copy.noun}`;
+      let emptySub = `可以放宽筛选条件，或添一条新${copy.noun}到清单里。`;
       let extraActionHtml = "";
 
       if (playableTotal === 0) {
-        emptyTitle = "你的食单还是空的";
-        emptySub = "先记下几家想吃的餐厅或常点外卖，就能帮你决定今天吃什么。";
-        extraActionHtml = `<button type="button" class="btn btn-primary" id="slot-add-first-btn">+ 记下第一家</button>`;
+        emptyTitle = `你的${copy.noun}池还是空的`;
+        emptySub = `先记下几个爱吃的${copy.noun}，就能在这里交给命运随机揭晓。`;
+        extraActionHtml = `<button type="button" class="btn btn-primary" id="slot-add-first-btn">${copy.addFirst}</button>`;
       } else if (hiddenByRecentCount > 0) {
-        emptyTitle = `符合条件的 ${hiddenByRecentCount} 家最近 3 天都吃过啦`;
-        emptySub = "想重温熟店的话，可以临时关闭「避开近 3 天吃过的」开关。";
+        emptyTitle = `符合条件的 ${hiddenByRecentCount} ${copy.unit}最近 3 天都吃过啦`;
+        emptySub = "想重温的话，可以临时关闭「避开近 3 天吃过的」开关。";
         extraActionHtml = `<button type="button" class="btn btn-primary" id="slot-include-recent-btn">包含近 3 天吃过的</button>`;
       }
 
@@ -1256,7 +1401,7 @@
 
       dom.slotStage.innerHTML = `
         <div class="slot-empty">
-          <div class="slot-emblem-row" aria-hidden="true">🍽️</div>
+          <div class="slot-emblem-row" aria-hidden="true">${mode === "dish_treat" ? "🍓" : "🍽️"}</div>
           <h3 class="slot-idle-title">${escapeHtml(emptyTitle)}</h3>
           <p class="slot-idle-sub">${escapeHtml(emptySub)}</p>
           <div class="slot-empty-actions">
@@ -1273,12 +1418,12 @@
     dom.slotStage.innerHTML = `
       <div class="slot-idle">
         <div class="slot-emblem-row" aria-hidden="true">${sampleIcons.join(" ")}</div>
-        <h3 class="slot-idle-title">今天吃点什么好？</h3>
+        <h3 class="slot-idle-title">${escapeHtml(copy.idleTitle)}</h3>
         <p class="slot-idle-sub">
-          已为你准备好 <strong>${candidates.length}</strong> 家候选好味道，点一下交给命运揭晓。
+          已为你准备好 <strong>${candidates.length}</strong> ${copy.unit}候选${copy.noun}，点一下交给命运揭晓。
         </p>
         <button type="button" class="btn btn-primary btn-lg" id="slot-start-btn">
-          帮我挑一家
+          ${copy.startBtn}
         </button>
       </div>
     `;
@@ -1314,8 +1459,9 @@
     CloudSync.saveTodayDecision(store.todayDecision);
 
     if (wasWishlist) {
-      showToast(`已打卡「${item.name}」！好吃的话要顺手转为「常去」吗？`, {
-        actionLabel: "转为常去",
+      const targetLabel = item.entryType === "dish" ? "常吃" : "常去";
+      showToast(`已打卡「${item.name}」！好吃的话要顺手转为「${targetLabel}」吗？`, {
+        actionLabel: `转为${targetLabel}`,
         onAction: () => {
           const target = store.items.find((i) => i.id === id);
           if (!target) return;
@@ -1324,22 +1470,27 @@
           saveStore(store);
           renderAll();
           CloudSync.upsertItems(target);
-          showToast(`「${target.name}」已转为「常去」✓`);
+          showToast(`「${target.name}」已转为「${targetLabel}」✓`);
         }
       });
     } else {
-      showToast(`已打卡「${item.name}」，第 ${item.visitCount} 次光顾，祝用餐愉快！`);
+      showToast(`已打卡「${item.name}」，第 ${item.visitCount} 次记录，祝享用愉快！`);
     }
   }
 
   /* ========================================================================
-     10. 视图二：美食攻略库渲染与筛选排序
+     10. 视图二：美食攻略库渲染与筛选排序（支持「好店攻略」/「菜品与水果」双模式）
      ======================================================================== */
+  function getLibraryModeItems() {
+    const mode = state.library.mode;
+    return store.items.filter((item) => (mode === "dish" ? item.entryType === "dish" : item.entryType !== "dish"));
+  }
+
   function getFilteredLibraryItems() {
     const { query, status, cuisine, sort } = state.library;
     const kw = query.trim().toLowerCase();
 
-    const list = store.items.filter((item) => {
+    const list = getLibraryModeItems().filter((item) => {
       if (status !== "all" && item.status !== status) return false;
       if (cuisine !== "all" && item.cuisine !== cuisine) return false;
 
@@ -1366,7 +1517,7 @@
       if (sort === "visits") {
         return (b.visitCount || 0) - (a.visitCount || 0) || b.updatedAt - a.updatedAt;
       }
-      if (sort === "budget_asc") {
+      if (sort === "budget_asc" && state.library.mode === "shop") {
         const ba = a.budget ?? Number.MAX_SAFE_INTEGER;
         const bb = b.budget ?? Number.MAX_SAFE_INTEGER;
         return ba - bb || b.updatedAt - a.updatedAt;
@@ -1377,18 +1528,67 @@
     return list;
   }
 
+  function syncLibraryModeControls() {
+    const isDish = state.library.mode === "dish";
+
+    if (dom.libraryModeTabs) {
+      dom.libraryModeTabs.querySelectorAll("[data-lib-mode]").forEach((btn) => {
+        const active = btn.dataset.libMode === state.library.mode;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-selected", String(active));
+      });
+    }
+
+    if (dom.libraryDesc) {
+      dom.libraryDesc.textContent = isDish
+        ? "按水果、河鲜海鲜、家常小炒、夜宵烧烤等大类整理爱吃的单品，支持单类直抽"
+        : "收藏值得回访的小店、必点菜、人均预算与来源原帖攻略";
+    }
+
+    if (dom.librarySearchInput) {
+      dom.librarySearchInput.placeholder = isDish
+        ? "搜水果名、菜名、大类、备注…"
+        : "搜店名、必点菜、商圈、简评…";
+    }
+
+    // 同步分类下拉菜单选项
+    const list = isDish ? DISH_CATEGORIES : SHOP_CUISINES;
+    const allLabel = isDish ? "全部大类" : "全部菜系";
+    const validSet = new Set(list.map((c) => c.name));
+    if (state.library.cuisine !== "all" && !validSet.has(state.library.cuisine)) {
+      state.library.cuisine = "all";
+    }
+    dom.libraryCuisineSelect.innerHTML =
+      `<option value="all">${allLabel}</option>` +
+      list.map((c) => `<option value="${escapeHtml(c.name)}">${c.icon} ${escapeHtml(c.name)}</option>`).join("");
+    dom.libraryCuisineSelect.value = state.library.cuisine;
+
+    // 菜品模式隐藏“人均从低到高”排序项
+    const budgetOpt = dom.librarySortSelect.querySelector('option[value="budget_asc"]');
+    if (budgetOpt) {
+      budgetOpt.hidden = isDish;
+      budgetOpt.disabled = isDish;
+    }
+    if (isDish && state.library.sort === "budget_asc") {
+      state.library.sort = "updated";
+      dom.librarySortSelect.value = "updated";
+    }
+  }
+
   function renderLibraryStatusTabs() {
+    const modeItems = getLibraryModeItems();
+    const isDish = state.library.mode === "dish";
     const counts = {
-      all: store.items.length,
-      wishlist: store.items.filter((i) => i.status === "wishlist").length,
-      favorite: store.items.filter((i) => i.status === "favorite").length,
-      avoid: store.items.filter((i) => i.status === "avoid").length
+      all: modeItems.length,
+      wishlist: modeItems.filter((i) => i.status === "wishlist").length,
+      favorite: modeItems.filter((i) => i.status === "favorite").length,
+      avoid: modeItems.filter((i) => i.status === "avoid").length
     };
 
     const tabs = [
       { key: "all", label: "全部" },
       { key: "wishlist", label: "种草" },
-      { key: "favorite", label: "常去" },
+      { key: "favorite", label: isDish ? "常吃" : "常去" },
       { key: "avoid", label: "避雷" }
     ];
 
@@ -1405,12 +1605,98 @@
       .join("");
   }
 
+  /** 渲染「菜品与水果」分组清单墙 */
+  function renderDishBoard(items) {
+    dom.libraryGrid.classList.add("is-dish-board");
+
+    // 按 DISH_CATEGORIES 预定顺序分组，仅展示有内容的分组
+    const grouped = new Map();
+    DISH_CATEGORIES.forEach((cat) => grouped.set(cat.name, []));
+    items.forEach((item) => {
+      const cat = DISH_CATEGORY_ICON_MAP[item.cuisine] ? item.cuisine : "家常下饭小炒";
+      grouped.get(cat).push(item);
+    });
+
+    const groupsHtml = [];
+    for (const cat of DISH_CATEGORIES) {
+      const groupItems = grouped.get(cat.name) || [];
+      if (groupItems.length === 0) continue;
+
+      const playableCount = groupItems.filter((i) => i.status !== "avoid").length;
+      const chipsHtml = groupItems
+        .map((item) => {
+          const avoidCls = item.status === "avoid" ? "is-avoid" : "";
+          const wishCls = item.status === "wishlist" ? "is-wishlist" : "";
+          const safePhoto = sanitizeHttpUrl(item.photoUrl);
+          const thumbHtml = safePhoto
+            ? `<button type="button" class="dish-chip-thumb" data-zoom-photo="${escapeHtml(safePhoto)}" data-zoom-caption="${escapeHtml(item.name)}" aria-label="查看 ${escapeHtml(item.name)} 实拍图"><img src="${escapeHtml(safePhoto)}" alt="${escapeHtml(item.name)}" loading="lazy" /></button>`
+            : "";
+          const statusDotHtml =
+            item.status === "wishlist"
+              ? '<span class="dish-chip-status-dot is-wishlist" title="种草"></span>'
+              : item.status === "avoid"
+                ? '<span class="dish-chip-status-dot is-avoid" title="避雷"></span>'
+                : "";
+          const visitsHtml =
+            item.visitCount > 0 ? `<span class="dish-chip-meta" title="已吃过 ${item.visitCount} 次">×${item.visitCount}</span>` : "";
+          const checkBtnHtml =
+            item.status !== "avoid"
+              ? `<button type="button" class="dish-op-btn is-checkin" data-card-checkin="${escapeHtml(item.id)}" title="今日打卡 +1">打卡</button>`
+              : "";
+
+          return `
+            <div class="dish-chip-card ${avoidCls} ${wishCls}" title="${escapeHtml(item.note || item.name)}">
+              ${thumbHtml}
+              <button type="button" class="dish-chip-main" data-card-edit="${escapeHtml(item.id)}">
+                ${statusDotHtml}
+                <span class="dish-chip-name">${escapeHtml(item.name)}</span>
+                ${visitsHtml}
+              </button>
+              <div class="dish-chip-ops">
+                ${checkBtnHtml}
+                <button type="button" class="dish-op-btn" data-card-edit="${escapeHtml(item.id)}" aria-label="编辑 ${escapeHtml(item.name)}" title="编辑">✎</button>
+                <button type="button" class="dish-op-btn is-delete" data-card-delete="${escapeHtml(item.id)}" aria-label="删除 ${escapeHtml(item.name)}" title="删除">×</button>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+
+      const rollBtnHtml =
+        playableCount > 0
+          ? `<button type="button" class="dish-group-btn is-accent" data-group-roll="${escapeHtml(cat.name)}">🎲 抽一个</button>`
+          : "";
+
+      groupsHtml.push(`
+        <section class="dish-group-card" aria-label="${escapeHtml(cat.name)}清单">
+          <div class="dish-group-head">
+            <div class="dish-group-title-wrap">
+              <span class="dish-group-icon" aria-hidden="true">${cat.icon}</span>
+              <h3 class="dish-group-title">${escapeHtml(cat.name)}</h3>
+              <span class="dish-group-count">${groupItems.length} 项</span>
+            </div>
+            <div class="dish-group-actions">
+              ${rollBtnHtml}
+              <button type="button" class="dish-group-btn" data-group-add="${escapeHtml(cat.name)}">＋ 添加</button>
+            </div>
+          </div>
+          <div class="dish-items-wall">${chipsHtml}</div>
+        </section>
+      `);
+    }
+
+    dom.libraryGrid.innerHTML = groupsHtml.join("");
+  }
+
   function renderLibrary() {
+    syncLibraryModeControls();
     renderLibraryStatusTabs();
+
+    const isDish = state.library.mode === "dish";
 
     // 更新示例提示条
     const sampleCount = store.items.filter((i) => i.isSample).length;
-    if (sampleCount > 0) {
+    if (sampleCount > 0 && !isDish) {
       dom.sampleBannerCopy.textContent = `当前包含 ${sampleCount} 条内置示例美食，熟悉后可一键清空（不影响你的自建记录）`;
       dom.sampleBanner.classList.remove("is-hidden");
     } else {
@@ -1423,6 +1709,7 @@
     const items = getFilteredLibraryItems();
 
     if (items.length === 0) {
+      dom.libraryGrid.classList.remove("is-dish-board");
       const hasFilter =
         state.library.query.trim() !== "" ||
         state.library.status !== "all" ||
@@ -1430,19 +1717,31 @@
 
       dom.libraryGrid.innerHTML = `
         <div class="library-empty">
-          <div class="library-empty-icon" aria-hidden="true">${hasFilter ? "🔍" : "📖"}</div>
-          <h3>${hasFilter ? "没有找到匹配的美食记录" : "攻略库还是空的"}</h3>
-          <p>${hasFilter ? "换个关键词或放宽筛选条件试试看" : "点一下右下角的「+ 记一家」，开始记录你的私藏美味"}</p>
+          <div class="library-empty-icon" aria-hidden="true">${hasFilter ? "🔍" : isDish ? "🍓" : "📖"}</div>
+          <h3>${hasFilter ? "没有找到匹配的记录" : isDish ? "菜品与水果清单还是空的" : "好店攻略库还是空的"}</h3>
+          <p>${
+            hasFilter
+              ? "换个关键词或放宽筛选条件试试看"
+              : isDish
+                ? "点击下方按钮，按水果、家常小炒、夜宵烧烤等大类批量添入爱吃的单品"
+                : "点一下右下角的「+ 记一家」，开始记录你的私藏美味"
+          }</p>
           ${
             hasFilter
               ? '<button type="button" class="btn btn-secondary btn-sm" id="lib-reset-filter-btn">清空筛选条件</button>'
-              : '<button type="button" class="btn btn-primary btn-sm" id="lib-add-first-btn">+ 记下第一家</button>'
+              : `<button type="button" class="btn btn-primary btn-sm" id="lib-add-first-btn">${isDish ? "+ 添第一批菜品/水果" : "+ 记下第一家"}</button>`
           }
         </div>
       `;
       return;
     }
 
+    if (isDish) {
+      renderDishBoard(items);
+      return;
+    }
+
+    dom.libraryGrid.classList.remove("is-dish-board");
     dom.libraryGrid.innerHTML = items
       .map((item) => {
         const icon = CUISINE_ICON_MAP[item.cuisine] || "🍽️";
@@ -1520,18 +1819,112 @@
   }
 
   /* ========================================================================
-     11. 新增 / 编辑抽屉表单逻辑
+     11. 新增 / 编辑抽屉表单逻辑（支持「记一家店」与「记菜品/水果」双模式及批量添加）
      ======================================================================== */
+  function renderEditorBatchPreview() {
+    if (!dom.fieldBatchPreview) return;
+    const isBatchMode = state.editor.mode === "create" && state.editor.entryType === "dish";
+    if (!isBatchMode) {
+      dom.fieldBatchPreview.innerHTML = "";
+      dom.fieldBatchPreview.classList.add("is-hidden");
+      return;
+    }
+    const names = parseBatchNamesInput(dom.fieldName.value);
+    if (names.length <= 1) {
+      dom.fieldBatchPreview.innerHTML = "";
+      dom.fieldBatchPreview.classList.add("is-hidden");
+      return;
+    }
+    dom.fieldBatchPreview.classList.remove("is-hidden");
+    dom.fieldBatchPreview.innerHTML =
+      `<span class="dishes-label">将批量添 ${names.length} 项</span>` +
+      names.map((n) => `<span class="dish-pill">${escapeHtml(n)}</span>`).join("");
+  }
+
+  function applyEditorEntryTypeUI() {
+    const isDish = state.editor.entryType === "dish";
+    const isCreate = state.editor.mode === "create";
+
+    if (dom.foodForm) {
+      dom.foodForm.classList.toggle("food-form-is-dish", isDish);
+    }
+
+    if (dom.fieldEntryTypeGroup) {
+      dom.fieldEntryTypeGroup.querySelectorAll("[data-entry-type]").forEach((btn) => {
+        const active = btn.dataset.entryType === state.editor.entryType;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-checked", String(active));
+      });
+    }
+
+    if (dom.editorModalTitle) {
+      if (isCreate) {
+        dom.editorModalTitle.textContent = isDish ? "添加菜品 / 水果清单" : "记下一家好味道";
+      } else {
+        dom.editorModalTitle.textContent = isDish ? "编辑菜品 / 水果" : "编辑美食攻略";
+      }
+    }
+
+    if (dom.fieldNameLabelText) {
+      dom.fieldNameLabelText.textContent = isDish ? "菜品 / 水果名称" : "店名 / 档口";
+    }
+    if (dom.fieldNameBatchHint) {
+      dom.fieldNameBatchHint.classList.toggle("is-hidden", !(isDish && isCreate));
+    }
+    if (dom.fieldName) {
+      dom.fieldName.placeholder = isDish
+        ? isCreate
+          ? "例如：蓝莓、草莓、车厘子（分隔可一次添多个）"
+          : "例如：水蜜桃(软)、辣炒花螺"
+        : "例如：阿明潮汕牛肉火锅、楼下拌面铺";
+    }
+    if (dom.fieldCuisineLabelText) {
+      dom.fieldCuisineLabelText.textContent = isDish ? "所属大类" : "菜系分类";
+    }
+    if (dom.fieldNoteLabelText) {
+      dom.fieldNoteLabelText.textContent = isDish ? "口味偏好 / 备注（选填）" : "一句话攻略 / 简评";
+    }
+    if (dom.fieldNote) {
+      dom.fieldNote.placeholder = isDish
+        ? "例如：偏爱软桃、微辣多葱、哪家外卖家常菜做得最好吃…"
+        : "排队技巧、口味偏好、点单避坑或外卖包装情况…";
+    }
+
+    // 状态文案微调（常去 / 常吃）
+    const favBtn = dom.fieldStatusGroup && dom.fieldStatusGroup.querySelector('[data-status="favorite"]');
+    if (favBtn) {
+      favBtn.textContent = isDish ? "常吃" : "常去";
+    }
+
+    // 校验当前选中的分类归属当前模式
+    if (isDish) {
+      if (!DISH_CATEGORY_ICON_MAP[state.editor.cuisine]) {
+        state.editor.cuisine = mapToDishCategory(state.editor.cuisine);
+      }
+    } else if (!SHOP_CUISINE_ICON_MAP[state.editor.cuisine]) {
+      state.editor.cuisine = mapToShopCuisine(state.editor.cuisine);
+    }
+
+    renderEditorCuisineGrid();
+    renderEditorBatchPreview();
+  }
+
   function renderEditorCuisineGrid() {
-    dom.fieldCuisineGrid.innerHTML = CUISINES.map((c) => {
-      const active = state.editor.cuisine === c.name ? "is-active" : "";
-      return `
-        <button type="button" class="cuisine-option ${active}" data-cuisine-opt="${escapeHtml(c.name)}" role="radio" aria-checked="${state.editor.cuisine === c.name}">
-          <span class="cuisine-option-icon" aria-hidden="true">${c.icon}</span>
-          <span>${escapeHtml(c.name)}</span>
-        </button>
-      `;
-    }).join("");
+    const isDish = state.editor.entryType === "dish";
+    const list = isDish ? DISH_CATEGORIES : SHOP_CUISINES;
+    dom.fieldCuisineGrid.classList.toggle("is-dish-grid", isDish);
+
+    dom.fieldCuisineGrid.innerHTML = list
+      .map((c) => {
+        const active = state.editor.cuisine === c.name ? "is-active" : "";
+        return `
+          <button type="button" class="cuisine-option ${active}" data-cuisine-opt="${escapeHtml(c.name)}" role="radio" aria-checked="${state.editor.cuisine === c.name}">
+            <span class="cuisine-option-icon" aria-hidden="true">${c.icon}</span>
+            <span>${escapeHtml(c.name)}</span>
+          </button>
+        `;
+      })
+      .join("");
   }
 
   function renderEditorScenes() {
@@ -1679,13 +2072,14 @@
     const d = result && result.data ? result.data : null;
     if (!d) return;
 
+    state.editor.entryType = "shop";
     if (d.name) {
       dom.fieldName.value = d.name;
       dom.fieldNameError.classList.add("is-hidden");
     }
     state.editor.status = STATUS_META[d.status] ? d.status : "wishlist";
     state.editor.rating = Number.isFinite(Number(d.rating)) ? Number(d.rating) : 0;
-    state.editor.cuisine = CUISINE_ICON_MAP[d.cuisine] ? d.cuisine : "其他风味";
+    state.editor.cuisine = SHOP_CUISINE_ICON_MAP[d.cuisine] ? d.cuisine : "其他风味";
     state.editor.scenes = new Set(Array.isArray(d.scenes) && d.scenes.length ? d.scenes.filter((s) => SCENES.includes(s)) : ["堂食"]);
 
     dom.fieldBudget.value = d.budget ?? "";
@@ -1695,9 +2089,9 @@
     dom.fieldSourceUrl.value = d.sourceUrl || "";
     dom.fieldSourcePlatform.value = d.sourcePlatform || "";
 
+    applyEditorEntryTypeUI();
     renderEditorStatusButtons();
     renderEditorStars();
-    renderEditorCuisineGrid();
     renderEditorScenes();
     renderDishesPreview();
 
@@ -1917,19 +2311,21 @@
   function renderCameraMatchRows(container, items) {
     if (!container) return;
     if (!items || items.length === 0) {
-      container.innerHTML = '<p class="label-note" style="margin:4px 0;">未找到对应食单，可直接点下方「存为新店并带图打卡」</p>';
+      container.innerHTML = '<p class="label-note" style="margin:4px 0;">未找到对应食单，可直接点下方按钮新建并带图打卡</p>';
       return;
     }
     container.innerHTML = items
       .map((item) => {
         const icon = CUISINE_ICON_MAP[item.cuisine] || "🍽️";
-        const sub = item.visitCount > 0 ? `${item.cuisine} · 吃过 ${item.visitCount} 次` : `${item.cuisine} · ${STATUS_META[item.status].label}`;
+        const typeTag = item.entryType === "dish" ? '<span class="camera-type-tag">菜品/水果</span>' : "";
+        const statusLabel = item.entryType === "dish" && item.status === "favorite" ? "常吃" : STATUS_META[item.status].label;
+        const sub = item.visitCount > 0 ? `${item.cuisine} · 吃过 ${item.visitCount} 次` : `${item.cuisine} · ${statusLabel}`;
         return `
           <div class="camera-match-row">
             <div class="camera-match-info">
               <span class="camera-match-icon" aria-hidden="true">${icon}</span>
               <div class="camera-match-text">
-                <div class="camera-match-name">${escapeHtml(item.name)}</div>
+                <div class="camera-match-name">${escapeHtml(item.name)}${typeTag}</div>
                 <div class="camera-match-sub">${escapeHtml(sub)}</div>
               </div>
             </div>
@@ -1969,11 +2365,12 @@
     handleCheckIn(itemId, false);
   }
 
-  function handleCameraSaveAsNew() {
+  function handleCameraSaveAsNew(targetEntryType = "shop") {
     const ai = state.camera.aiResult;
     const photoUrl = state.camera.photoUrl;
+    const entryType = targetEntryType === "dish" ? "dish" : "shop";
     closeCameraModal();
-    openEditorModal(null);
+    openEditorModal(null, { entryType });
 
     state.editor.autoCheckInOnSave = true;
     dom.editorSubmitBtn.textContent = "保存并今日打卡";
@@ -1984,17 +2381,25 @@
     }
 
     if (ai) {
-      if (ai.suggestedName) dom.fieldName.value = ai.suggestedName;
+      if (entryType === "dish") {
+        const dishNames = Array.isArray(ai.dishes) && ai.dishes.length ? ai.dishes.join("、") : (ai.suggestedName || "");
+        dom.fieldName.value = dishNames;
+        state.editor.cuisine = ai.dishCategory && DISH_CATEGORY_ICON_MAP[ai.dishCategory]
+          ? ai.dishCategory
+          : mapToDishCategory(ai.cuisine);
+      } else {
+        if (ai.suggestedName) dom.fieldName.value = ai.suggestedName;
+        state.editor.cuisine = SHOP_CUISINE_ICON_MAP[ai.cuisine] ? ai.cuisine : mapToShopCuisine(ai.cuisine);
+        dom.fieldDishes.value = Array.isArray(ai.dishes) ? ai.dishes.join("、") : "";
+      }
       state.editor.status = "favorite";
       state.editor.rating = 4;
-      state.editor.cuisine = CUISINE_ICON_MAP[ai.cuisine] ? ai.cuisine : "其他风味";
       state.editor.scenes = new Set(Array.isArray(ai.scenes) && ai.scenes.length ? ai.scenes.filter((s) => SCENES.includes(s)) : ["堂食"]);
-      dom.fieldDishes.value = Array.isArray(ai.dishes) ? ai.dishes.join("、") : "";
       dom.fieldNote.value = ai.note || "";
 
+      applyEditorEntryTypeUI();
       renderEditorStatusButtons();
       renderEditorStars();
-      renderEditorCuisineGrid();
       renderEditorScenes();
       renderDishesPreview();
     }
@@ -2048,9 +2453,10 @@
     dom.cameraAiBadge.textContent = "✨ 智谱 AI 识图中…";
     const catalogBrief = store.items
       .filter((i) => i.status !== "avoid")
-      .slice(0, 80)
+      .slice(0, 120)
       .map((i) => ({
         id: i.id,
+        entryType: i.entryType || "shop",
         name: i.name,
         cuisine: i.cuisine,
         dishes: i.dishes,
@@ -2123,6 +2529,12 @@
     await Promise.allSettled([uploadPromise, aiPromise]);
   }
 
+  function getDefaultEditorEntryType() {
+    if (state.activeView === "library" && state.library.mode === "dish") return "dish";
+    if (state.activeView === "picker" && state.picker.mode !== "shop") return "dish";
+    return "shop";
+  }
+
   function openEditorModal(itemToEdit = null, options = {}) {
     dom.fieldNameError.classList.add("is-hidden");
     setImportStatus("");
@@ -2133,12 +2545,12 @@
     if (itemToEdit) {
       state.editor.mode = "edit";
       state.editor.editingId = itemToEdit.id;
+      state.editor.entryType = itemToEdit.entryType === "dish" ? "dish" : "shop";
       state.editor.status = itemToEdit.status;
       state.editor.rating = itemToEdit.rating || 0;
-      state.editor.cuisine = itemToEdit.cuisine || CUISINES[0].name;
+      state.editor.cuisine = itemToEdit.cuisine || (state.editor.entryType === "dish" ? DISH_CATEGORIES[0].name : SHOP_CUISINES[0].name);
       state.editor.scenes = new Set(itemToEdit.scenes || []);
 
-      dom.editorModalTitle.textContent = "编辑美食攻略";
       dom.editorSubmitBtn.textContent = "保存修改";
       if (dom.editorImportBox) dom.editorImportBox.classList.add("is-hidden");
       dom.fieldId.value = itemToEdit.id;
@@ -2151,14 +2563,29 @@
       dom.fieldSourcePlatform.value = itemToEdit.sourcePlatform || "";
       if (dom.fieldPhotoUrl) dom.fieldPhotoUrl.value = itemToEdit.photoUrl || "";
     } else {
+      const targetEntryType = options.entryType || (options.focusImport ? "shop" : getDefaultEditorEntryType());
       state.editor.mode = "create";
       state.editor.editingId = null;
-      state.editor.status = "wishlist";
+      state.editor.entryType = targetEntryType === "dish" ? "dish" : "shop";
+      state.editor.status = state.editor.entryType === "dish" ? "favorite" : "wishlist";
       state.editor.rating = 4;
-      state.editor.cuisine = CUISINES[0].name;
-      state.editor.scenes = new Set(["午餐", "堂食"]);
 
-      dom.editorModalTitle.textContent = "记下一家好味道";
+      if (state.editor.entryType === "dish") {
+        const presetCat = options.presetCuisine && DISH_CATEGORY_ICON_MAP[options.presetCuisine]
+          ? options.presetCuisine
+          : state.activeView === "picker" && state.picker.mode === "dish_treat"
+            ? "水果"
+            : state.activeView === "picker" && state.picker.mode === "dish_meal"
+              ? "家常下饭小炒"
+              : DISH_CATEGORIES[0].name;
+        state.editor.cuisine = presetCat;
+        const catMeta = DISH_CATEGORY_MAP[presetCat];
+        state.editor.scenes = new Set(catMeta ? catMeta.defaultScenes : ["一人食"]);
+      } else {
+        state.editor.cuisine = SHOP_CUISINES[0].name;
+        state.editor.scenes = new Set(["午餐", "堂食"]);
+      }
+
       dom.editorSubmitBtn.textContent = "保存收藏";
       if (dom.editorImportBox) dom.editorImportBox.classList.remove("is-hidden");
       dom.fieldId.value = "";
@@ -2172,9 +2599,9 @@
       if (dom.fieldPhotoUrl) dom.fieldPhotoUrl.value = "";
     }
 
+    applyEditorEntryTypeUI();
     renderEditorStatusButtons();
     renderEditorStars();
-    renderEditorCuisineGrid();
     renderEditorScenes();
     renderDishesPreview();
     renderEditorPhotoPreview();
@@ -2184,7 +2611,7 @@
     document.body.classList.add("modal-open");
 
     setTimeout(() => {
-      if (options.focusImport && dom.importRawInput) {
+      if (options.focusImport && state.editor.entryType === "shop" && dom.importRawInput) {
         dom.importRawInput.focus();
       } else {
         dom.fieldName.focus();
@@ -2200,34 +2627,36 @@
 
   function handleFormSubmit(event) {
     event.preventDefault();
-    const name = dom.fieldName.value.trim();
-    if (!name) {
+    const rawName = dom.fieldName.value.trim();
+    if (!rawName) {
+      dom.fieldNameError.textContent = state.editor.entryType === "dish" ? "请填写菜品或水果名称" : "请填写店名";
       dom.fieldNameError.classList.remove("is-hidden");
       dom.fieldName.focus();
       return;
     }
     dom.fieldNameError.classList.add("is-hidden");
 
+    const isDish = state.editor.entryType === "dish";
     const budgetRaw = dom.fieldBudget.value.trim();
     const budgetNum = budgetRaw ? Math.round(Number(budgetRaw)) : null;
-    const budget = budgetNum && budgetNum > 0 ? Math.min(9999, budgetNum) : null;
+    const budget = !isDish && budgetNum && budgetNum > 0 ? Math.min(9999, budgetNum) : null;
     const now = Date.now();
 
-    const sourceUrl = sanitizeHttpUrl(dom.fieldSourceUrl.value);
+    const sourceUrl = isDish ? "" : sanitizeHttpUrl(dom.fieldSourceUrl.value);
     const sourcePlatform = sourceUrl
       ? (dom.fieldSourcePlatform.value.trim() || detectSourcePlatform("", sourceUrl))
       : "";
     const photoUrl = sanitizeHttpUrl(dom.fieldPhotoUrl ? dom.fieldPhotoUrl.value : "");
 
-    const payload = {
-      name: name.slice(0, 40),
-      cuisine: state.editor.cuisine,
+    const basePayload = {
+      entryType: isDish ? "dish" : "shop",
+      cuisine: isDish ? mapToDishCategory(state.editor.cuisine) : mapToShopCuisine(state.editor.cuisine),
       scenes: Array.from(state.editor.scenes),
       budget,
-      location: dom.fieldLocation.value.trim().slice(0, 40),
+      location: isDish ? "" : dom.fieldLocation.value.trim().slice(0, 40),
       status: state.editor.status,
       rating: state.editor.rating,
-      dishes: parseDishesInput(dom.fieldDishes.value),
+      dishes: isDish ? [] : parseDishesInput(dom.fieldDishes.value),
       note: dom.fieldNote.value.trim().slice(0, 200),
       sourceUrl,
       sourcePlatform,
@@ -2238,7 +2667,7 @@
     if (state.editor.mode === "edit" && state.editor.editingId) {
       const target = store.items.find((i) => i.id === state.editor.editingId);
       if (target) {
-        Object.assign(target, payload);
+        Object.assign(target, basePayload, { name: rawName.slice(0, 40) });
         // 用户编辑过的示例条目视为已转化为自建数据
         target.isSample = false;
         // 若改为避雷且正在抽签舞台展示，清空舞台结果
@@ -2251,31 +2680,78 @@
         CloudSync.upsertItems(target);
         showToast(`已更新「${target.name}」`);
       }
-    } else {
-      const shouldAutoCheckIn = Boolean(state.editor.autoCheckInOnSave);
-      const todayStr = getLocalDateStr(0);
-      const newItem = {
+      return;
+    }
+
+    const shouldAutoCheckIn = Boolean(state.editor.autoCheckInOnSave);
+    const todayStr = getLocalDateStr(0);
+
+    // 菜品/水果新建支持一次批量添入多个（顿号/逗号/空格分隔）
+    if (isDish) {
+      const names = parseBatchNamesInput(rawName);
+      if (names.length === 0) {
+        dom.fieldNameError.textContent = "请填写菜品或水果名称";
+        dom.fieldNameError.classList.remove("is-hidden");
+        dom.fieldName.focus();
+        return;
+      }
+
+      const createdItems = names.map((itemName, idx) => ({
         id: generateId(),
-        ...payload,
+        ...basePayload,
+        name: itemName,
         visitCount: shouldAutoCheckIn ? 1 : 0,
         lastEatenAt: shouldAutoCheckIn ? todayStr : null,
         isSample: false,
-        createdAt: now
-      };
-      store.items.unshift(newItem);
-      if (shouldAutoCheckIn) {
-        store.todayDecision = { date: todayStr, id: newItem.id, name: newItem.name };
+        createdAt: now + idx,
+        updatedAt: now + idx
+      }));
+
+      for (let i = createdItems.length - 1; i >= 0; i -= 1) {
+        store.items.unshift(createdItems[i]);
       }
+
+      if (shouldAutoCheckIn && createdItems[0]) {
+        store.todayDecision = { date: todayStr, id: createdItems[0].id, name: createdItems[0].name };
+      }
+
       saveStore(store);
       closeEditorModal();
       renderAll();
-      CloudSync.upsertItems(newItem);
+      CloudSync.upsertItems(createdItems);
       if (shouldAutoCheckIn) {
         CloudSync.saveTodayDecision(store.todayDecision);
-        showToast(`已收藏并完成今日打卡「${newItem.name}」🎉`);
+        showToast(`已添入 ${createdItems.length} 项到「${basePayload.cuisine}」并完成今日打卡 🎉`);
+      } else if (createdItems.length > 1) {
+        showToast(`已批量添入 ${createdItems.length} 项到「${basePayload.cuisine}」清单 ✨`);
       } else {
-        showToast(`已收藏「${newItem.name}」✨`);
+        showToast(`已添入「${createdItems[0].name}」到「${basePayload.cuisine}」✨`);
       }
+      return;
+    }
+
+    const newItem = {
+      id: generateId(),
+      ...basePayload,
+      name: rawName.slice(0, 40),
+      visitCount: shouldAutoCheckIn ? 1 : 0,
+      lastEatenAt: shouldAutoCheckIn ? todayStr : null,
+      isSample: false,
+      createdAt: now
+    };
+    store.items.unshift(newItem);
+    if (shouldAutoCheckIn) {
+      store.todayDecision = { date: todayStr, id: newItem.id, name: newItem.name };
+    }
+    saveStore(store);
+    closeEditorModal();
+    renderAll();
+    CloudSync.upsertItems(newItem);
+    if (shouldAutoCheckIn) {
+      CloudSync.saveTodayDecision(store.todayDecision);
+      showToast(`已收藏并完成今日打卡「${newItem.name}」🎉`);
+    } else {
+      showToast(`已收藏「${newItem.name}」✨`);
     }
   }
 
@@ -2348,9 +2824,9 @@
 
   function updateBackupStats() {
     const total = store.items.length;
-    const samples = store.items.filter((i) => i.isSample).length;
-    const custom = total - samples;
-    dom.backupStatsText.textContent = `共享食单共保存 ${total} 家美食（自建 ${custom} 家，示例 ${samples} 家）。改动自动实时同步给所有人，断网时保留本地缓存。`;
+    const shops = store.items.filter((i) => i.entryType !== "dish").length;
+    const dishes = total - shops;
+    dom.backupStatsText.textContent = `共享食单共保存 ${total} 条记录（好店 ${shops} 家，菜品与水果 ${dishes} 项）。改动自动实时同步给所有人，断网时保留本地缓存。`;
   }
 
   function openBackupModal() {
@@ -2473,21 +2949,74 @@
   }
 
   function renderPickerFilterControls() {
+    const mode = state.picker.mode;
+    const isShop = mode === "shop";
+
+    if (dom.pickerModeTabs) {
+      dom.pickerModeTabs.querySelectorAll("[data-picker-mode]").forEach((btn) => {
+        const active = btn.dataset.pickerMode === mode;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-selected", String(active));
+      });
+    }
+
+    // 同步当前抽签池对应的分类下拉项
+    let catList = SHOP_CUISINES;
+    let allLabel = "全部菜系";
+    if (mode === "dish_meal") {
+      catList = DISH_MEAL_CATEGORIES;
+      allLabel = "全部正餐菜品";
+    } else if (mode === "dish_treat") {
+      catList = DISH_TREAT_CATEGORIES;
+      allLabel = "全部水果与甜品";
+    }
+
+    if (dom.pickerCuisineLabel) {
+      dom.pickerCuisineLabel.textContent = isShop ? "菜系" : "菜品大类";
+    }
+
+    const validSet = new Set(catList.map((c) => c.name));
+    if (state.picker.cuisine !== "all" && !validSet.has(state.picker.cuisine)) {
+      state.picker.cuisine = "all";
+    }
+
+    dom.pickerCuisineSelect.innerHTML =
+      `<option value="all">${allLabel}</option>` +
+      catList.map((c) => `<option value="${escapeHtml(c.name)}">${c.icon} ${escapeHtml(c.name)}</option>`).join("");
+    dom.pickerCuisineSelect.value = state.picker.cuisine;
+
+    // 非店铺模式隐藏人均预算下拉，筛选行自动切换为 2 列
+    if (dom.pickerBudgetField) {
+      dom.pickerBudgetField.classList.toggle("is-hidden", !isShop);
+    }
+    if (dom.pickerSelectsRow) {
+      dom.pickerSelectsRow.classList.toggle("is-two-cols", !isShop);
+    }
+
     dom.pickerSceneChips.innerHTML = SCENES.map((scene) => {
       const active = state.picker.scenes.has(scene) ? "is-active" : "";
       return `<button type="button" class="chip-btn ${active}" data-picker-scene="${escapeHtml(scene)}" aria-pressed="${state.picker.scenes.has(scene)}">${escapeHtml(scene)}</button>`;
     }).join("");
 
-    dom.pickerCuisineSelect.value = state.picker.cuisine;
     dom.pickerBudgetSelect.value = state.picker.budget;
     dom.pickerStatusSelect.value = state.picker.statusScope;
     dom.pickerAvoidRecent.checked = state.picker.avoidRecent;
   }
 
   function renderCounts() {
-    const count = String(store.items.length);
-    dom.desktopLibraryCount.textContent = count;
-    dom.mobileLibraryCount.textContent = count;
+    const total = store.items.length;
+    const shopCount = store.items.filter((i) => i.entryType !== "dish").length;
+    const dishCount = total - shopCount;
+
+    dom.desktopLibraryCount.textContent = String(total);
+    dom.mobileLibraryCount.textContent = String(total);
+    if (dom.libShopCount) dom.libShopCount.textContent = String(shopCount);
+    if (dom.libDishCount) dom.libDishCount.textContent = String(dishCount);
+
+    if (dom.fabBtnLabel) {
+      const preferDish = getDefaultEditorEntryType() === "dish";
+      dom.fabBtnLabel.textContent = preferDish ? "添菜/水果" : "记一家";
+    }
   }
 
   function renderAll() {
@@ -2534,6 +3063,22 @@
     dom.navButtons.forEach((btn) => {
       btn.addEventListener("click", () => switchView(btn.dataset.view));
     });
+
+    // 今日吃什么：三档抽签池切换
+    if (dom.pickerModeTabs) {
+      dom.pickerModeTabs.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-picker-mode]");
+        if (!btn) return;
+        const nextMode = btn.dataset.pickerMode;
+        if (!nextMode || nextMode === state.picker.mode) return;
+        state.picker.mode = nextMode;
+        state.picker.cuisine = "all";
+        state.picker.scenes.clear();
+        if (nextMode !== "shop") state.picker.budget = "all";
+        onPickerFilterChange();
+        renderCounts();
+      });
+    }
 
     // 今日吃什么：场景胶囊筛选
     dom.pickerSceneChips.addEventListener("click", (e) => {
@@ -2602,9 +3147,24 @@
       }
 
       if (e.target.closest("#slot-add-first-btn")) {
-        openEditorModal(null);
+        openEditorModal(null, { entryType: state.picker.mode === "shop" ? "shop" : "dish" });
       }
     });
+
+    // 美食攻略库：双模式切换（好店攻略 / 菜品与水果）
+    if (dom.libraryModeTabs) {
+      dom.libraryModeTabs.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-lib-mode]");
+        if (!btn) return;
+        const nextMode = btn.dataset.libMode;
+        if (!nextMode || nextMode === state.library.mode) return;
+        state.library.mode = nextMode;
+        state.library.cuisine = "all";
+        state.library.status = "all";
+        renderCounts();
+        renderLibrary();
+      });
+    }
 
     // 美食攻略库：搜索、状态、菜系、排序
     dom.librarySearchInput.addEventListener("input", (e) => {
@@ -2669,8 +3229,29 @@
         return;
       }
 
+      const groupRollBtn = e.target.closest("[data-group-roll]");
+      if (groupRollBtn) {
+        const catName = groupRollBtn.dataset.groupRoll;
+        const isTreat = DISH_TREAT_CATEGORY_SET.has(catName);
+        state.picker.mode = isTreat ? "dish_treat" : "dish_meal";
+        state.picker.cuisine = catName;
+        state.picker.scenes.clear();
+        state.picker.budget = "all";
+        state.picker.resultId = null;
+        state.picker.sessionSeenIds.clear();
+        switchView("picker");
+        setTimeout(() => startSlotRoll(), 120);
+        return;
+      }
+
+      const groupAddBtn = e.target.closest("[data-group-add]");
+      if (groupAddBtn) {
+        openEditorModal(null, { entryType: "dish", presetCuisine: groupAddBtn.dataset.groupAdd });
+        return;
+      }
+
       if (e.target.closest("#lib-add-first-btn")) {
-        openEditorModal(null);
+        openEditorModal(null, { entryType: state.library.mode });
       }
     });
 
@@ -2707,7 +3288,10 @@
       dom.cameraManualSearch.addEventListener("input", renderCameraManualList);
     }
     if (dom.cameraSaveAsNewBtn) {
-      dom.cameraSaveAsNewBtn.addEventListener("click", handleCameraSaveAsNew);
+      dom.cameraSaveAsNewBtn.addEventListener("click", () => handleCameraSaveAsNew("shop"));
+    }
+    if (dom.cameraSaveAsDishBtn) {
+      dom.cameraSaveAsDishBtn.addEventListener("click", () => handleCameraSaveAsNew("dish"));
     }
     if (dom.editorPhotoInput) {
       dom.editorPhotoInput.addEventListener("change", async (e) => {
@@ -2764,10 +3348,33 @@
       if (e.target === dom.editorModal) closeEditorModal();
     });
 
+    // 新增 / 编辑抽屉：记录类型切换（记一家店 / 记菜品与水果）
+    if (dom.fieldEntryTypeGroup) {
+      dom.fieldEntryTypeGroup.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-entry-type]");
+        if (!btn) return;
+        const nextType = btn.dataset.entryType === "dish" ? "dish" : "shop";
+        if (nextType === state.editor.entryType) return;
+        state.editor.entryType = nextType;
+        if (nextType === "dish") {
+          state.editor.cuisine = mapToDishCategory(state.editor.cuisine);
+          const catMeta = DISH_CATEGORY_MAP[state.editor.cuisine];
+          if (state.editor.mode === "create" && catMeta) {
+            state.editor.scenes = new Set(catMeta.defaultScenes);
+            renderEditorScenes();
+          }
+        } else {
+          state.editor.cuisine = mapToShopCuisine(state.editor.cuisine);
+        }
+        applyEditorEntryTypeUI();
+      });
+    }
+
     dom.fieldName.addEventListener("input", () => {
       if (dom.fieldName.value.trim()) {
         dom.fieldNameError.classList.add("is-hidden");
       }
+      renderEditorBatchPreview();
     });
 
     dom.fieldStatusGroup.addEventListener("click", (e) => {
@@ -2789,6 +3396,13 @@
       const btn = e.target.closest("[data-cuisine-opt]");
       if (!btn) return;
       state.editor.cuisine = btn.dataset.cuisineOpt;
+      if (state.editor.entryType === "dish" && state.editor.mode === "create") {
+        const catMeta = DISH_CATEGORY_MAP[state.editor.cuisine];
+        if (catMeta) {
+          state.editor.scenes = new Set(catMeta.defaultScenes);
+          renderEditorScenes();
+        }
+      }
       renderEditorCuisineGrid();
     });
 

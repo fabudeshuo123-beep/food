@@ -993,7 +993,334 @@ textarea:focus {
    视图二：美食攻略库
    ========================================================================== */
 .library-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
   margin-bottom: 16px;
+}
+
+/* 通用 2 档 / 3 档模式切换胶囊（抽签池 / 攻略库双模式 / 表单双模式） */
+.mode-switch-bar {
+  display: grid;
+  gap: 4px;
+  padding: 4px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
+.mode-switch-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.mode-switch-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.library-mode-switch {
+  min-width: 280px;
+}
+
+.mode-switch-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  transition: all 0.16s ease;
+  white-space: nowrap;
+}
+
+.mode-switch-btn:hover {
+  color: var(--text-primary);
+}
+
+.mode-switch-btn.is-active {
+  background: var(--bg-surface);
+  color: var(--accent);
+  font-weight: 700;
+  box-shadow: var(--shadow-xs);
+}
+
+.mode-count {
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.mode-switch-btn.is-active .mode-count {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* 菜品/水果模式：抽签筛选两列自适应 */
+.filter-row-selects.is-two-cols {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* 菜品与水果分组清单墙（Dish Board） */
+.food-grid.is-dish-board {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.dish-group-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 16px 18px;
+  box-shadow: var(--shadow-xs);
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+
+.dish-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--bg-subtle);
+}
+
+.dish-group-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dish-group-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 17px;
+  flex-shrink: 0;
+}
+
+.dish-group-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.dish-group-count {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--bg-subtle);
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-variant-numeric: tabular-nums;
+}
+
+.dish-group-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dish-group-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--bg-page);
+  border: 1px solid var(--border);
+  transition: all 0.14s ease;
+}
+
+.dish-group-btn:hover {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.dish-group-btn.is-accent {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+.dish-group-btn.is-accent:hover {
+  background: #FAE2D0;
+}
+
+.dish-items-wall {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+
+.dish-chip-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 10px 7px 12px;
+  border-radius: 12px;
+  background: var(--bg-page);
+  border: 1px solid var(--border);
+  transition: all 0.15s ease;
+  max-width: 100%;
+}
+
+.dish-chip-card:hover {
+  border-color: var(--accent-border);
+  background: #FFFBF7;
+  box-shadow: var(--shadow-xs);
+}
+
+.dish-chip-card.is-avoid {
+  border-style: dashed;
+  opacity: 0.72;
+}
+
+.dish-chip-card.is-wishlist {
+  border-color: #F2D7B6;
+  background: #FFFDF9;
+}
+
+.dish-chip-thumb {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.dish-chip-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.dish-chip-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  text-align: left;
+}
+
+.dish-chip-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.3;
+  word-break: break-word;
+}
+
+.dish-chip-meta {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 1px 5px;
+  border-radius: 6px;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.dish-chip-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.dish-chip-status-dot.is-wishlist {
+  background: var(--status-wishlist-fg);
+}
+
+.dish-chip-status-dot.is-avoid {
+  background: var(--status-avoid-fg);
+}
+
+.dish-chip-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 2px;
+  padding-left: 6px;
+  border-left: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.dish-op-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.dish-op-btn:hover {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+
+.dish-op-btn.is-checkin {
+  color: var(--accent);
+}
+
+.dish-op-btn.is-checkin:hover {
+  background: var(--accent-soft);
+}
+
+.dish-op-btn.is-delete:hover {
+  background: var(--status-avoid-bg);
+  color: var(--status-avoid-fg);
+}
+
+/* 菜品表单 3 列大类网格与表单瘦身控制 */
+.cuisine-grid.is-dish-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.food-form-is-dish .shop-only-field {
+  display: none !important;
+}
+
+.camera-type-tag {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  vertical-align: middle;
 }
 
 .sample-banner {
@@ -1578,14 +1905,18 @@ textarea:focus {
 }
 
 .camera-new-action {
-  padding-top: 6px;
+  padding-top: 8px;
   border-top: 1px dashed var(--border);
-  display: flex;
-  justify-content: center;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
 }
 
 .camera-new-action .btn {
   width: 100%;
+  padding-left: 10px;
+  padding-right: 10px;
+  font-size: 13px;
 }
 
 /* 大图灯箱 */
@@ -2148,6 +2479,15 @@ textarea:focus {
 }
 
 /* ==========================================================================
+   中等桌面宽度适配（<= 960px 避免顶部导航折行）
+   ========================================================================== */
+@media (max-width: 960px) {
+  .btn-label-desktop {
+    display: none;
+  }
+}
+
+/* ==========================================================================
    移动端响应式适配（<= 768px）
    ========================================================================== */
 @media (max-width: 768px) {
@@ -2226,6 +2566,37 @@ textarea:focus {
 
   .filter-row-selects .select-field:last-child {
     grid-column: 1 / -1;
+  }
+
+  .filter-row-selects.is-two-cols .select-field:last-child {
+    grid-column: auto;
+  }
+
+  .library-mode-switch {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .mode-switch-btn {
+    padding: 7px 8px;
+    font-size: 12.5px;
+    gap: 4px;
+  }
+
+  .dish-group-card {
+    padding: 13px 14px;
+  }
+
+  .dish-items-wall {
+    gap: 7px;
+  }
+
+  .dish-chip-card {
+    padding: 6px 8px 6px 10px;
+  }
+
+  .camera-new-action {
+    grid-template-columns: 1fr;
   }
 
   .slot-stage {

@@ -12,7 +12,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon-180.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
-  <link rel="stylesheet" href="styles.css?v=5" />
+  <link rel="stylesheet" href="styles.css?v=6" />
 </head>
 <body>
   <div class="app-shell">
@@ -102,7 +102,23 @@
 
           <!-- 可选条件筛选卡片 -->
           <div class="filter-panel" aria-label="抽签筛选条件">
-            <div class="filter-row filter-row-scenes">
+            <!-- 三档抽签池切换：抽好店 / 抽正餐菜品 / 抽水果与甜品 -->
+            <div class="mode-switch-bar mode-switch-3" id="picker-mode-tabs" role="tablist" aria-label="选择抽签池">
+              <button type="button" class="mode-switch-btn is-active" data-picker-mode="shop" role="tab" aria-selected="true">
+                <span aria-hidden="true">🏪</span>
+                <span>抽一家店</span>
+              </button>
+              <button type="button" class="mode-switch-btn" data-picker-mode="dish_meal" role="tab" aria-selected="false">
+                <span aria-hidden="true">🍲</span>
+                <span>抽一道菜</span>
+              </button>
+              <button type="button" class="mode-switch-btn" data-picker-mode="dish_treat" role="tab" aria-selected="false">
+                <span aria-hidden="true">🍓</span>
+                <span>水果/甜品</span>
+              </button>
+            </div>
+
+            <div class="filter-row filter-row-scenes" id="picker-scenes-row">
               <div class="filter-row-head">
                 <span class="filter-label">餐段与场景</span>
                 <button type="button" class="text-link-btn is-hidden" id="picker-reset-btn">重置筛选</button>
@@ -110,13 +126,13 @@
               <div class="chip-scroll" id="picker-scene-chips" role="group" aria-label="选择餐段或场景"></div>
             </div>
 
-            <div class="filter-row filter-row-selects">
+            <div class="filter-row filter-row-selects" id="picker-selects-row">
               <label class="select-field">
-                <span class="field-mini-label">菜系</span>
-                <select id="picker-cuisine-select" aria-label="按菜系筛选"></select>
+                <span class="field-mini-label" id="picker-cuisine-label">菜系</span>
+                <select id="picker-cuisine-select" aria-label="按分类筛选"></select>
               </label>
 
-              <label class="select-field">
+              <label class="select-field" id="picker-budget-field">
                 <span class="field-mini-label">人均预算</span>
                 <select id="picker-budget-select" aria-label="按人均预算筛选">
                   <option value="all">不限预算</option>
@@ -159,7 +175,21 @@
         <div class="library-header">
           <div>
             <h2 id="library-heading" class="section-heading">美食攻略库</h2>
-            <p class="section-desc">收藏值得回访的小店、必点菜与避雷笔记</p>
+            <p class="section-desc" id="library-desc">收藏值得回访的好店攻略，或按大类整理爱吃的菜品与水果清单</p>
+          </div>
+
+          <!-- 选项 A：攻略库内双模式切换（好店攻略 / 菜品与水果） -->
+          <div class="mode-switch-bar mode-switch-2 library-mode-switch" id="library-mode-tabs" role="tablist" aria-label="切换好店攻略或菜品水果清单">
+            <button type="button" class="mode-switch-btn is-active" data-lib-mode="shop" role="tab" aria-selected="true">
+              <span aria-hidden="true">🏪</span>
+              <span>好店攻略</span>
+              <span class="mode-count" id="lib-shop-count">0</span>
+            </button>
+            <button type="button" class="mode-switch-btn" data-lib-mode="dish" role="tab" aria-selected="false">
+              <span aria-hidden="true">🍓</span>
+              <span>菜品与水果</span>
+              <span class="mode-count" id="lib-dish-count">0</span>
+            </button>
           </div>
         </div>
 
@@ -232,13 +262,13 @@
       </button>
     </nav>
 
-    <!-- 右下角悬浮按钮：+ 记一家 -->
-    <button type="button" class="fab-btn" id="open-editor-fab" aria-label="新增一家美食收藏">
+    <!-- 右下角悬浮按钮：+ 记一笔 -->
+    <button type="button" class="fab-btn" id="open-editor-fab" aria-label="新增美食或菜品收藏">
       <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <line x1="12" y1="5" x2="12" y2="19" />
         <line x1="5" y1="12" x2="19" y2="12" />
       </svg>
-      <span>记一家</span>
+      <span id="fab-btn-label">记一笔</span>
     </button>
   </div>
 
@@ -260,8 +290,22 @@
         <input type="hidden" id="field-id" />
         <input type="hidden" id="field-source-platform" />
 
-        <!-- 多平台链接/分享文案智能导入区 -->
-        <div class="import-box" id="editor-import-box">
+        <!-- 记录类型切换：实体餐馆 vs 菜品/水果单品 -->
+        <div class="form-group">
+          <div class="mode-switch-bar mode-switch-2" id="field-entry-type-group" role="radiogroup" aria-label="选择记录类型">
+            <button type="button" class="mode-switch-btn is-active" data-entry-type="shop" role="radio" aria-checked="true">
+              <span aria-hidden="true">🏪</span>
+              <span>记一家店</span>
+            </button>
+            <button type="button" class="mode-switch-btn" data-entry-type="dish" role="radio" aria-checked="false">
+              <span aria-hidden="true">🍓</span>
+              <span>记菜品 / 水果</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 多平台链接/分享文案智能导入区（仅店铺模式展示） -->
+        <div class="import-box shop-only-field" id="editor-import-box">
           <div class="import-box-head">
             <span class="import-box-title">🔗 粘贴链接一键识别</span>
             <span class="import-box-sub">支持美团 / 小红书 / 高德地图 / 小黑盒</span>
@@ -279,24 +323,35 @@
           <p class="import-status is-hidden" id="import-parse-status" aria-live="polite"></p>
         </div>
 
-        <!-- 店名 -->
+        <!-- 菜系 / 菜品大类（菜品模式下放到上方优先选择，通过 CSS order 调整或自然流） -->
         <div class="form-group">
-          <label class="form-label" for="field-name">店名 / 档口 <span class="req-mark">*</span></label>
+          <label class="form-label" for="field-name">
+            <span id="field-name-label-text">店名 / 档口</span>
+            <span class="req-mark">*</span>
+            <span class="label-note is-hidden" id="field-name-batch-hint">可用顿号、逗号或空格一次添多个</span>
+          </label>
           <input
             type="text"
             id="field-name"
-            maxlength="40"
+            maxlength="200"
             placeholder="例如：阿明潮汕牛肉火锅、楼下拌面铺"
             required
           />
-          <p class="field-error is-hidden" id="field-name-error">请填写店名</p>
+          <div class="dishes-preview is-hidden" id="field-batch-preview" aria-live="polite"></div>
+          <p class="field-error is-hidden" id="field-name-error">请填写名称</p>
+        </div>
+
+        <!-- 菜系分类 / 菜品大类（图标网格） -->
+        <div class="form-group">
+          <span class="form-label" id="field-cuisine-label-text">菜系分类</span>
+          <div class="cuisine-grid" id="field-cuisine-grid" role="radiogroup" aria-label="选择分类"></div>
         </div>
 
         <!-- 状态三选一 + 评分 -->
         <div class="form-grid-2">
           <div class="form-group">
             <span class="form-label">当前状态</span>
-            <div class="segmented-control" id="field-status-group" role="radiogroup" aria-label="选择店铺状态">
+            <div class="segmented-control" id="field-status-group" role="radiogroup" aria-label="选择状态">
               <button type="button" class="seg-btn is-active" data-status="wishlist" role="radio" aria-checked="true">种草</button>
               <button type="button" class="seg-btn" data-status="favorite" role="radio" aria-checked="false">常去</button>
               <button type="button" class="seg-btn" data-status="avoid" role="radio" aria-checked="false">避雷</button>
@@ -315,20 +370,14 @@
           </div>
         </div>
 
-        <!-- 菜系分类（图标网格） -->
-        <div class="form-group">
-          <span class="form-label">菜系分类</span>
-          <div class="cuisine-grid" id="field-cuisine-grid" role="radiogroup" aria-label="选择菜系分类"></div>
-        </div>
-
         <!-- 餐段与场景标签 -->
         <div class="form-group">
           <span class="form-label">餐段与场景 <span class="label-note">可多选</span></span>
           <div class="chip-wrap" id="field-scenes-wrap" role="group" aria-label="选择适用场景"></div>
         </div>
 
-        <!-- 人均与位置 -->
-        <div class="form-grid-2">
+        <!-- 人均与位置（仅店铺模式） -->
+        <div class="form-grid-2 shop-only-field">
           <div class="form-group">
             <label class="form-label" for="field-budget">人均预算（元）</label>
             <input
@@ -353,8 +402,8 @@
           </div>
         </div>
 
-        <!-- 必点菜 -->
-        <div class="form-group">
+        <!-- 必点菜（仅店铺模式） -->
+        <div class="form-group shop-only-field">
           <label class="form-label" for="field-dishes">必点菜 <span class="label-note">用逗号、顿号或空格分隔</span></label>
           <input
             type="text"
@@ -367,7 +416,7 @@
 
         <!-- 一句话简评 -->
         <div class="form-group">
-          <label class="form-label" for="field-note">一句话攻略 / 简评</label>
+          <label class="form-label" for="field-note" id="field-note-label-text">一句话攻略 / 简评</label>
           <textarea
             id="field-note"
             rows="3"
@@ -376,8 +425,8 @@
           ></textarea>
         </div>
 
-        <!-- 来源链接（选填） -->
-        <div class="form-group">
+        <!-- 来源链接（选填，仅店铺模式） -->
+        <div class="form-group shop-only-field">
           <label class="form-label" for="field-source-url">来源原帖 / 导航链接 <span class="label-note">选填，卡片可直接跳转</span></label>
           <input
             type="url"
@@ -476,7 +525,7 @@
         <div class="backup-card">
           <div class="backup-card-info">
             <h4>应用版本更新</h4>
-            <p>当前版本：v1.5（实时共享 + 链接导入 + 拍照识图打卡）。若界面未更新可一键强制刷新。</p>
+            <p>当前版本：v1.6（好店攻略 + 菜品水果双模式 + 实时共享 + 拍照识图打卡）。若界面未更新可一键强制刷新。</p>
           </div>
           <button type="button" class="btn btn-subtle btn-sm" id="force-refresh-btn">强制刷新</button>
         </div>
@@ -560,7 +609,10 @@
         <!-- 底部新建入口 -->
         <div id="camera-new-action" class="camera-new-action is-hidden">
           <button type="button" class="btn btn-primary" id="camera-save-as-new-btn">
-            ＋ 存为新店并带图打卡
+            ＋ 存为新店并打卡
+          </button>
+          <button type="button" class="btn btn-secondary" id="camera-save-as-dish-btn">
+            ＋ 存为菜品/水果打卡
           </button>
         </div>
       </div>
@@ -579,6 +631,6 @@
 
   <!-- Supabase 官方客户端（用于秒级实时同步，不可用时自动回退原生 fetch） -->
   <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
-  <script defer src="app.js?v=5"></script>
+  <script defer src="app.js?v=6"></script>
 </body>
 </html>
