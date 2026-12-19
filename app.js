@@ -134,6 +134,66 @@
     return `fg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   }
 
+  /** 生成打卡记录唯一 ID */
+  function generateCheckinId() {
+    return `chk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+
+  /** 格式化打卡日期与时间 */
+  function formatCheckinDateTime(eatenAt, createdAt) {
+    const dayLabel = formatLastEaten(eatenAt) || eatenAt || "";
+    const ts = Number(createdAt);
+    if (!Number.isFinite(ts) || ts <= 0) return dayLabel;
+    const d = new Date(ts);
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mm = String(d.getMinutes()).padStart(2, "0");
+    return dayLabel ? `${dayLabel} · ${hh}:${mm}` : `${hh}:${mm}`;
+  }
+
+  /** 清洗单条图上菜品标签对象 */
+  function sanitizeDishTag(raw, idx = 0) {
+    if (!raw || typeof raw !== "object") return null;
+    const label = String(raw.label ?? raw.name ?? "").trim().slice(0, 24);
+    if (!label) return null;
+    const xNum = Number(raw.x);
+    const yNum = Number(raw.y);
+    const fallbackX = 28 + ((idx * 23) % 46);
+    const fallbackY = 30 + ((idx * 19) % 44);
+    return {
+      id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : `tag_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+      label,
+      x: Number.isFinite(xNum) ? Math.max(8, Math.min(92, Math.round(xNum * 10) / 10)) : fallbackX,
+      y: Number.isFinite(yNum) ? Math.max(8, Math.min(92, Math.round(yNum * 10) / 10)) : fallbackY
+    };
+  }
+
+  /** 清洗打卡记录对象 */
+  function sanitizeCheckin(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const now = Date.now();
+    const eatenAtRaw = String(raw.eatenAt ?? raw.eaten_at ?? "").trim();
+    const eatenAt = /^\d{4}-\d{2}-\d{2}$/.test(eatenAtRaw) ? eatenAtRaw : getLocalDateStr(0);
+    const rawTags = raw.dishTags ?? raw.dish_tags;
+    const dishTags = Array.isArray(rawTags)
+      ? rawTags.map((t, idx) => sanitizeDishTag(t, idx)).filter(Boolean).slice(0, 12)
+      : [];
+    const foodItemIdRaw = raw.foodItemId ?? raw.food_item_id;
+    const foodItemId = typeof foodItemIdRaw === "string" && foodItemIdRaw.trim() ? foodItemIdRaw.trim() : null;
+
+    return {
+      id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim().slice(0, 80) : generateCheckinId(),
+      foodItemId,
+      itemName: String(raw.itemName ?? raw.item_name ?? "").trim().slice(0, 60) || "美味打卡",
+      eatenAt,
+      rawPhotoUrl: sanitizeHttpUrl(raw.rawPhotoUrl ?? raw.raw_photo_url ?? ""),
+      annotatedPhotoUrl: sanitizeHttpUrl(raw.annotatedPhotoUrl ?? raw.annotated_photo_url ?? ""),
+      dishTags,
+      note: String(raw.note ?? "").trim().slice(0, 160),
+      createdAt: Number.isFinite(Number(raw.createdAt ?? raw.created_at)) ? Number(raw.createdAt ?? raw.created_at) : now,
+      updatedAt: Number.isFinite(Number(raw.updatedAt ?? raw.updated_at)) ? Number(raw.updatedAt ?? raw.updated_at) : now
+    };
+  }
+
   /** 将批量菜品/水果名称输入拆分为去重列表（最多一次 25 条） */
   function parseBatchNamesInput(raw) {
     if (!raw || typeof raw !== "string") return [];
@@ -401,7 +461,8 @@
         const initial = {
           initialized: true,
           todayDecision: null,
-          items: buildSampleItems()
+          items: buildSampleItems(),
+          checkins: []
         };
         saveStore(initial);
         return initial;
@@ -411,7 +472,8 @@
         return {
           initialized: true,
           todayDecision: parsed.todayDecision || null,
-          items: parsed.items.map(sanitizeItem).filter(Boolean)
+          items: parsed.items.map(sanitizeItem).filter(Boolean),
+          checkins: Array.isArray(parsed.checkins) ? parsed.checkins.map(sanitizeCheckin).filter(Boolean) : []
         };
       }
     } catch (err) {
@@ -420,7 +482,8 @@
     return {
       initialized: true,
       todayDecision: null,
-      items: buildSampleItems()
+      items: buildSampleItems(),
+      checkins: []
     };
   }
 
@@ -439,7 +502,7 @@
   const store = loadStore();
 
   const state = {
-    activeView: "picker", // picker | library
+    activeView: "picker", // picker | library | checkins
     picker: {
       mode: "shop", // shop | dish_meal | dish_treat
       scenes: new Set(),
@@ -460,6 +523,11 @@
       cuisine: "all",
       sort: "updated" // updated | rating | visits | budget_asc
     },
+    checkins: {
+      query: "",
+      filter: "all", // all | photo
+      itemId: null
+    },
     editor: {
       mode: "create", // create | edit
       entryType: "shop", // shop | dish
@@ -468,13 +536,26 @@
       rating: 0,
       cuisine: SHOP_CUISINES[0].name,
       scenes: new Set(),
-      autoCheckInOnSave: false
+      autoCheckInOnSave: false,
+      pendingCheckIn: null // 从拍照打标流程带入的新建打卡元数据
     },
     camera: {
       photoUrl: "",
+      rawDataUrl: "",
+      rawUploadPromise: null,
       aiResult: null,
       uploading: false,
-      recognizing: false
+      recognizing: false,
+      saving: false
+    },
+    reedit: {
+      checkinId: null,
+      rawPhotoUrl: "",
+      saving: false
+    },
+    lightbox: {
+      url: "",
+      filename: "shidan-food.jpg"
     },
     toastTimer: null
   };
@@ -485,9 +566,24 @@
   const dom = {
     viewPicker: document.getElementById("view-picker"),
     viewLibrary: document.getElementById("view-library"),
+    viewCheckins: document.getElementById("view-checkins"),
     navButtons: document.querySelectorAll("[data-view]"),
     desktopLibraryCount: document.getElementById("desktop-library-count"),
     mobileLibraryCount: document.getElementById("mobile-library-count"),
+    desktopCheckinsCount: document.getElementById("desktop-checkins-count"),
+    mobileCheckinsCount: document.getElementById("mobile-checkins-count"),
+
+    // 视图三：打卡记录与菜品相册
+    checkinsNewPhotoBtn: document.getElementById("checkins-new-photo-btn"),
+    checkinsItemFilterBar: document.getElementById("checkins-item-filter-bar"),
+    checkinsItemFilterText: document.getElementById("checkins-item-filter-text"),
+    checkinsClearItemFilter: document.getElementById("checkins-clear-item-filter"),
+    checkinsSearchInput: document.getElementById("checkins-search-input"),
+    checkinsSearchClear: document.getElementById("checkins-search-clear"),
+    checkinsFilterTabs: document.getElementById("checkins-filter-tabs"),
+    checkinsTabAllCount: document.getElementById("checkins-tab-all-count"),
+    checkinsTabPhotoCount: document.getElementById("checkins-tab-photo-count"),
+    checkinsGrid: document.getElementById("checkins-grid"),
 
     // 视图一：今日吃什么
     pickerPoolSummary: document.getElementById("picker-pool-summary"),
@@ -564,14 +660,19 @@
     editorPhotoInput: document.getElementById("editor-photo-input"),
     editorPhotoStatus: document.getElementById("editor-photo-status"),
 
-    // 拍照识图打卡弹窗与灯箱
+    // 拍照识图打卡弹窗、历史图上标签再编辑弹窗与灯箱
     cameraModal: document.getElementById("camera-modal"),
     cameraCloseBtn: document.getElementById("camera-close-btn"),
     cameraCaptureInput: document.getElementById("camera-capture-input"),
     cameraGalleryInput: document.getElementById("camera-gallery-input"),
     cameraIdleTip: document.getElementById("camera-idle-tip"),
     cameraPreviewBox: document.getElementById("camera-preview-box"),
+    cameraTagStage: document.getElementById("camera-tag-stage"),
     cameraPreviewImg: document.getElementById("camera-preview-img"),
+    cameraTagOverlay: document.getElementById("camera-tag-overlay"),
+    cameraAddTagBtn: document.getElementById("camera-add-tag-btn"),
+    cameraPreviewExportBtn: document.getElementById("camera-preview-export-btn"),
+    cameraTagsEditor: document.getElementById("camera-tags-editor"),
     cameraUploadBadge: document.getElementById("camera-upload-badge"),
     cameraAiBadge: document.getElementById("camera-ai-badge"),
     cameraAiResult: document.getElementById("camera-ai-result"),
@@ -583,10 +684,24 @@
     cameraNewAction: document.getElementById("camera-new-action"),
     cameraSaveAsNewBtn: document.getElementById("camera-save-as-new-btn"),
     cameraSaveAsDishBtn: document.getElementById("camera-save-as-dish-btn"),
+
+    tagEditModal: document.getElementById("tag-edit-modal"),
+    tagEditCloseBtn: document.getElementById("tag-edit-close-btn"),
+    tagEditCancelBtn: document.getElementById("tag-edit-cancel-btn"),
+    tagEditSaveBtn: document.getElementById("tag-edit-save-btn"),
+    reeditTagStage: document.getElementById("reedit-tag-stage"),
+    reeditPreviewImg: document.getElementById("reedit-preview-img"),
+    reeditTagOverlay: document.getElementById("reedit-tag-overlay"),
+    reeditAddTagBtn: document.getElementById("reedit-add-tag-btn"),
+    reeditPreviewExportBtn: document.getElementById("reedit-preview-export-btn"),
+    reeditTagsEditor: document.getElementById("reedit-tags-editor"),
+    reeditCheckinNote: document.getElementById("reedit-checkin-note"),
+
     photoLightbox: document.getElementById("photo-lightbox"),
     lightboxCloseBtn: document.getElementById("lightbox-close-btn"),
     lightboxImg: document.getElementById("lightbox-img"),
     lightboxCaption: document.getElementById("lightbox-caption"),
+    lightboxDownloadBtn: document.getElementById("lightbox-download-btn"),
 
     // 数据管理弹窗
     openBackupBtn: document.getElementById("open-backup-btn"),
@@ -730,6 +845,37 @@
       });
     }
 
+    function checkinToRow(c) {
+      return {
+        id: c.id,
+        food_item_id: c.foodItemId || null,
+        item_name: c.itemName || "美味打卡",
+        eaten_at: c.eatenAt || getLocalDateStr(0),
+        raw_photo_url: c.rawPhotoUrl || "",
+        annotated_photo_url: c.annotatedPhotoUrl || "",
+        dish_tags: Array.isArray(c.dishTags) ? c.dishTags : [],
+        note: c.note || "",
+        created_at: Math.round(c.createdAt || Date.now()),
+        updated_at: Math.round(c.updatedAt || Date.now())
+      };
+    }
+
+    function rowToCheckin(row) {
+      if (!row || typeof row !== "object") return null;
+      return sanitizeCheckin({
+        id: row.id,
+        foodItemId: row.food_item_id,
+        itemName: row.item_name,
+        eatenAt: row.eaten_at,
+        rawPhotoUrl: row.raw_photo_url,
+        annotatedPhotoUrl: row.annotated_photo_url,
+        dishTags: row.dish_tags,
+        note: row.note,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at
+      });
+    }
+
     function restHeaders(extra = {}) {
       return {
         apikey: SUPABASE_CONFIG.publishableKey,
@@ -773,28 +919,34 @@
       try {
         let rows = [];
         let stateRows = [];
+        let checkinRows = [];
 
         const sb = ensureClient();
         if (sb) {
-          const [itemsRes, stateRes] = await Promise.all([
+          const [itemsRes, stateRes, checkinsRes] = await Promise.all([
             sb.from("food_items").select("*").order("updated_at", { ascending: false }),
-            sb.from("app_state").select("*").eq("id", "shared")
+            sb.from("app_state").select("*").eq("id", "shared"),
+            sb.from("food_checkins").select("*").order("created_at", { ascending: false }).limit(300)
           ]);
           if (itemsRes.error) throw itemsRes.error;
           if (stateRes.error) throw stateRes.error;
           rows = itemsRes.data || [];
           stateRows = stateRes.data || [];
+          checkinRows = !checkinsRes.error && Array.isArray(checkinsRes.data) ? checkinsRes.data : [];
         } else {
-          const [itemsData, stateData] = await Promise.all([
+          const [itemsData, stateData, checkinsData] = await Promise.all([
             restFetch("food_items?select=*&order=updated_at.desc"),
-            restFetch("app_state?select=*&id=eq.shared")
+            restFetch("app_state?select=*&id=eq.shared"),
+            restFetch("food_checkins?select=*&order=created_at.desc&limit=300").catch(() => [])
           ]);
           rows = Array.isArray(itemsData) ? itemsData : [];
           stateRows = Array.isArray(stateData) ? stateData : [];
+          checkinRows = Array.isArray(checkinsData) ? checkinsData : [];
         }
 
         store.items = rows.map(rowToItem).filter(Boolean);
         store.todayDecision = stateRows[0] ? stateRows[0].today_decision || null : null;
+        store.checkins = checkinRows.map(rowToCheckin).filter(Boolean);
 
         if (state.picker.resultId && !store.items.some((i) => i.id === state.picker.resultId && i.status !== "avoid")) {
           state.picker.resultId = null;
@@ -909,6 +1061,81 @@
       }
     }
 
+    async function upsertCheckins(checkins) {
+      const list = (Array.isArray(checkins) ? checkins : [checkins]).filter(Boolean);
+      if (list.length === 0) return;
+      list.forEach((c) => markLocalWrite(`chk:${c.id}`));
+      const rows = list.map(checkinToRow);
+
+      try {
+        const sb = ensureClient();
+        if (sb) {
+          const { error } = await sb.from("food_checkins").upsert(rows, { onConflict: "id" });
+          if (error) throw error;
+        } else {
+          await restFetch("food_checkins?on_conflict=id", {
+            method: "POST",
+            headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+            body: JSON.stringify(rows)
+          });
+        }
+        setSyncUI("live", realtimeConnected ? "实时同步" : "云端已连");
+      } catch (err) {
+        console.warn("写入打卡记录失败：", err);
+        setSyncUI("offline", "离线缓存");
+      }
+    }
+
+    async function deleteCheckinById(id) {
+      if (!id) return;
+      markLocalWrite(`chk:${id}`);
+      try {
+        const sb = ensureClient();
+        if (sb) {
+          const { error } = await sb.from("food_checkins").delete().eq("id", id);
+          if (error) throw error;
+        } else {
+          await restFetch(`food_checkins?id=eq.${encodeURIComponent(id)}`, { method: "DELETE" });
+        }
+        setSyncUI("live", realtimeConnected ? "实时同步" : "云端已连");
+      } catch (err) {
+        console.warn("删除云端打卡记录失败：", err);
+        setSyncUI("offline", "离线缓存");
+      }
+    }
+
+    function applyRealtimeCheckinChange(payload) {
+      const eventType = payload.eventType;
+      if (eventType === "DELETE") {
+        const deletedId = payload.old && payload.old.id;
+        if (!deletedId) return;
+        const idx = store.checkins.findIndex((c) => c.id === deletedId);
+        if (idx === -1) return;
+        store.checkins.splice(idx, 1);
+        saveStore(store);
+        renderAll();
+        return;
+      }
+
+      const incoming = rowToCheckin(payload.new);
+      if (!incoming) return;
+
+      const idx = store.checkins.findIndex((c) => c.id === incoming.id);
+      if (idx >= 0) {
+        if (store.checkins[idx].updatedAt > incoming.updatedAt) return;
+        store.checkins[idx] = incoming;
+      } else {
+        store.checkins.unshift(incoming);
+      }
+      store.checkins.sort((a, b) => b.createdAt - a.createdAt);
+      saveStore(store);
+      renderAll();
+
+      if (!isRecentLocalWrite(`chk:${incoming.id}`) && eventType === "INSERT") {
+        showToast(`云端同步：朋友打卡了「${incoming.itemName}」📸`);
+      }
+    }
+
     async function saveTodayDecision(decision) {
       markLocalWrite("__today_decision__");
       const row = {
@@ -1015,6 +1242,7 @@
       channel = sb
         .channel("shared-food-guide-live")
         .on("postgres_changes", { event: "*", schema: "public", table: "food_items" }, applyRealtimeFoodChange)
+        .on("postgres_changes", { event: "*", schema: "public", table: "food_checkins" }, applyRealtimeCheckinChange)
         .on("postgres_changes", { event: "*", schema: "public", table: "app_state" }, applyRealtimeAppState)
         .subscribe((status) => {
           if (status === "SUBSCRIBED") {
@@ -1068,6 +1296,8 @@
       deleteItemById,
       deleteSampleItems,
       replaceAllItems,
+      upsertCheckins,
+      deleteCheckinById,
       saveTodayDecision
     };
   })();
@@ -1336,6 +1566,12 @@
       const onlyOneNote = candidates.length <= 1 ? copy.onlyOne : "";
       const checkInBtnLabel = state.picker.resultCheckedInJustNow ? "今日已打卡 ✓" : copy.checkInBtn;
 
+      const itemCheckins = store.checkins.filter((c) => c.foodItemId === activeResult.id);
+      const checkinLinkHtml =
+        itemCheckins.length > 0
+          ? `<button type="button" class="card-visit-link" data-view-checkins="${escapeHtml(activeResult.id)}">📸 ${itemCheckins.length} 条记录</button>`
+          : "";
+
       dom.slotStage.innerHTML = `
         <div class="slot-result">
           <div class="result-kicker-row">
@@ -1364,7 +1600,7 @@
           ${sourceLinkHtml}
 
           <div class="result-footer">
-            <span class="visit-stat">${escapeHtml(visitText)}</span>
+            <span class="visit-stat">${escapeHtml(visitText)}${checkinLinkHtml}</span>
             <div class="result-actions">
               <button type="button" class="btn btn-secondary" id="slot-reroll-btn" ${candidates.length === 0 ? "disabled" : ""}>
                 ${copy.rerollBtn}
@@ -1430,9 +1666,38 @@
   }
 
   /* ========================================================================
-     9. 打卡与状态联动处理
+     9. 打卡与状态联动处理（同步记录至打卡历史表）
      ======================================================================== */
-  function handleCheckIn(id, fromPicker = false) {
+  function createCheckinRecord(item, extra = {}) {
+    const now = Date.now();
+    const todayStr = extra.eatenAt || getLocalDateStr(0);
+    const dishTags = Array.isArray(extra.dishTags)
+      ? extra.dishTags.map((t, idx) => sanitizeDishTag(t, idx)).filter(Boolean)
+      : [];
+    const rawPhotoUrl = sanitizeHttpUrl(extra.rawPhotoUrl || "");
+    const annotatedPhotoUrl = sanitizeHttpUrl(extra.annotatedPhotoUrl || "") || rawPhotoUrl;
+
+    const record = sanitizeCheckin({
+      id: generateCheckinId(),
+      foodItemId: item ? item.id : null,
+      itemName: item ? item.name : (extra.itemName || "美味打卡"),
+      eatenAt: todayStr,
+      rawPhotoUrl,
+      annotatedPhotoUrl,
+      dishTags,
+      note: String(extra.note || "").trim().slice(0, 160),
+      createdAt: now,
+      updatedAt: now
+    });
+
+    if (record) {
+      store.checkins.unshift(record);
+      CloudSync.upsertCheckins(record);
+    }
+    return record;
+  }
+
+  function handleCheckIn(id, fromPicker = false, checkinMeta = null) {
     const item = store.items.find((i) => i.id === id);
     if (!item) return;
 
@@ -1442,6 +1707,27 @@
     item.visitCount = (item.visitCount || 0) + 1;
     item.lastEatenAt = todayStr;
     item.updatedAt = Date.now();
+
+    let createdRecord = null;
+    if (checkinMeta && typeof checkinMeta === "object") {
+      const displayPhoto = sanitizeHttpUrl(checkinMeta.annotatedPhotoUrl || checkinMeta.rawPhotoUrl || "");
+      if (displayPhoto) {
+        item.photoUrl = displayPhoto;
+      }
+      // 将本次标注的菜品名称同步沉淀进店铺的「必点菜」标签中
+      if (item.entryType !== "dish" && Array.isArray(checkinMeta.dishTags) && checkinMeta.dishTags.length > 0) {
+        const merged = Array.from(
+          new Set([
+            ...(Array.isArray(item.dishes) ? item.dishes : []),
+            ...checkinMeta.dishTags.map((t) => String(t.label || "").trim()).filter(Boolean)
+          ])
+        ).slice(0, 12);
+        item.dishes = merged;
+      }
+      createdRecord = createCheckinRecord(item, checkinMeta);
+    } else {
+      createdRecord = createCheckinRecord(item, { eatenAt: todayStr });
+    }
 
     store.todayDecision = {
       date: todayStr,
@@ -1457,6 +1743,17 @@
     renderAll();
     CloudSync.upsertItems(item);
     CloudSync.saveTodayDecision(store.todayDecision);
+
+    const previewUrl = createdRecord && (createdRecord.annotatedPhotoUrl || createdRecord.rawPhotoUrl);
+    if (previewUrl && checkinMeta && checkinMeta.showPhotoToast) {
+      showToast(`已打卡「${item.name}」并生成带标美食图 📸`, {
+        actionLabel: "查看成图",
+        onAction: () => {
+          openPhotoLightbox(previewUrl, `${item.name} · ${todayStr}`, `${item.name}-${todayStr}.jpg`);
+        }
+      });
+      return;
+    }
 
     if (wasWishlist) {
       const targetLabel = item.entryType === "dish" ? "常吃" : "常去";
@@ -1780,6 +2077,12 @@
             ? `<button type="button" class="card-action-btn is-checkin" data-card-checkin="${escapeHtml(item.id)}">打卡</button>`
             : "";
 
+        const itemCheckinCount = store.checkins.filter((c) => c.foodItemId === item.id).length;
+        const checkinLinkHtml =
+          itemCheckinCount > 0
+            ? `<button type="button" class="card-visit-link" data-view-checkins="${escapeHtml(item.id)}" title="查看该店的打卡记录与菜品照片">📸 ${itemCheckinCount}</button>`
+            : "";
+
         return `
           <article class="food-card ${avoidCls}">
             <div class="card-head">
@@ -1805,7 +2108,7 @@
             ${sourceLinkHtml}
 
             <div class="card-footer">
-              <span class="card-visit-meta">${escapeHtml(visitMeta)}</span>
+              <span class="card-visit-meta">${escapeHtml(visitMeta)}${checkinLinkHtml}</span>
               <div class="card-actions">
                 ${checkInBtnHtml}
                 <button type="button" class="card-action-btn" data-card-edit="${escapeHtml(item.id)}">编辑</button>
@@ -2253,12 +2556,497 @@
   }
 
   /* ========================================================================
-     11.5 拍照识图快速打卡模块（摄像头/相册 + 智谱视觉 AI + 带图打卡）
+     11.5 拍照识图打标、Canvas 成图生成、历史标签再编辑与打卡相册模块
      ======================================================================== */
-  function openPhotoLightbox(url, caption = "") {
-    const safeUrl = sanitizeHttpUrl(url);
-    if (!safeUrl || !dom.photoLightbox) return;
-    dom.lightboxImg.src = safeUrl;
+
+  /** 安全加载任意图片（含远程 HTTPS 图片转为同源 Blob ObjectURL，杜绝 Canvas 跨域污染） */
+  async function loadImageForCanvas(sourceUrl) {
+    const src = String(sourceUrl || "").trim();
+    if (!src) throw new Error("缺少图片地址");
+
+    let objectUrl = "";
+    let loadUrl = src;
+    if (!src.startsWith("data:") && !src.startsWith("blob:")) {
+      const resp = await fetch(src, { mode: "cors" });
+      if (!resp.ok) throw new Error("加载原图失败");
+      const blob = await resp.blob();
+      objectUrl = URL.createObjectURL(blob);
+      loadUrl = objectUrl;
+    }
+
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        resolve(img);
+      };
+      img.onerror = () => {
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        reject(new Error("原图解码失败"));
+      };
+      img.src = loadUrl;
+    });
+  }
+
+  /** 绘制圆角矩形路径（兼容所有浏览器） */
+  function traceRoundRect(ctx, x, y, w, h, r) {
+    const radius = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.arcTo(x + w, y, x + w, y + h, radius);
+    ctx.arcTo(x + w, y + h, x, y + h, radius);
+    ctx.arcTo(x, y + h, x, y, radius);
+    ctx.arcTo(x, y, x + w, y, radius);
+    ctx.closePath();
+  }
+
+  /** 将原图 + 编辑后的菜品标签实时渲染为高清带标打卡图片（JPEG Blob + DataURL） */
+  async function renderTaggedPhotoBlob(sourceUrl, dishTags = [], meta = {}) {
+    const img = await loadImageForCanvas(sourceUrl);
+    let w = img.naturalWidth || img.width;
+    let h = img.naturalHeight || img.height;
+    const maxEdge = 1200;
+    if (w > maxEdge || h > maxEdge) {
+      const ratio = Math.min(maxEdge / w, maxEdge / h);
+      w = Math.max(1, Math.round(w * ratio));
+      h = Math.max(1, Math.round(h * ratio));
+    }
+
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+
+    ctx.fillStyle = "#211C18";
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+
+    const scale = Math.max(0.75, Math.min(1.45, Math.max(w, h) / 900));
+    const fontSize = Math.round(24 * scale);
+    const padX = Math.round(16 * scale);
+    const padY = Math.round(9 * scale);
+    const stemLen = Math.round(18 * scale);
+    const dotRadius = Math.round(8 * scale);
+    const margin = Math.round(14 * scale);
+    const fontFamily = '-apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif';
+
+    const cleanTags = (Array.isArray(dishTags) ? dishTags : [])
+      .map((t, idx) => sanitizeDishTag(t, idx))
+      .filter(Boolean);
+
+    cleanTags.forEach((tag) => {
+      const px = (tag.x / 100) * w;
+      const py = (tag.y / 100) * h;
+      const flipLeft = tag.x > 62;
+
+      ctx.save();
+      ctx.font = `600 ${fontSize}px ${fontFamily}`;
+      const textWidth = ctx.measureText(tag.label).width;
+      const pillW = Math.min(w - margin * 2, Math.round(textWidth + padX * 2));
+      const pillH = Math.round(fontSize + padY * 2);
+
+      let pillX = flipLeft ? px - stemLen - pillW : px + stemLen;
+      let pillY = py - pillH / 2;
+
+      // 边界防裁切保护，确保任何位置标签文字完整可见
+      if (pillX < margin) pillX = margin;
+      if (pillX + pillW > w - margin) pillX = w - margin - pillW;
+      if (pillY < margin) pillY = margin;
+      if (pillY + pillH > h - margin) pillY = h - margin - pillH;
+
+      // 1) 白色细连接线
+      const stemEndX = flipLeft ? pillX + pillW : pillX;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(stemEndX, pillY + pillH / 2);
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.9)";
+      ctx.lineWidth = Math.max(1.8, 2.2 * scale);
+      ctx.shadowColor = "rgba(0, 0, 0, 0.42)";
+      ctx.shadowBlur = 4 * scale;
+      ctx.stroke();
+
+      // 2) 圆角半透明深咖色胶囊标签
+      ctx.shadowColor = "rgba(0, 0, 0, 0.36)";
+      ctx.shadowBlur = 12 * scale;
+      ctx.shadowOffsetY = 3 * scale;
+      traceRoundRect(ctx, pillX, pillY, pillW, pillH, pillH / 2);
+      ctx.fillStyle = "rgba(31, 25, 21, 0.82)";
+      ctx.fill();
+
+      ctx.shadowColor = "transparent";
+      ctx.lineWidth = Math.max(1.2, 1.5 * scale);
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.38)";
+      ctx.stroke();
+
+      // 3) 清晰白色菜品名
+      ctx.fillStyle = "#FFFFFF";
+      ctx.textBaseline = "middle";
+      ctx.textAlign = "left";
+      ctx.fillText(tag.label, pillX + padX, pillY + pillH / 2 + 1, pillW - padX * 2);
+
+      // 4) 锚点外光晕 + 白环 + 焦糖橙圆点
+      ctx.beginPath();
+      ctx.arc(px, py, dotRadius * 1.55, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(255, 255, 255, 0.38)";
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(px, py, dotRadius, 0, Math.PI * 2);
+      ctx.fillStyle = "#D96B27";
+      ctx.fill();
+      ctx.lineWidth = Math.max(2, 2.8 * scale);
+      ctx.strokeStyle = "#FFFFFF";
+      ctx.stroke();
+      ctx.restore();
+    });
+
+    // 右下角轻量暖白食谱风打卡水印（不遮挡主体菜品）
+    const dateStamp = (meta.dateStr || getLocalDateStr(0)).replace(/-/g, ".");
+    const stampTitle = meta.title ? `${String(meta.title).slice(0, 14)} · ${dateStamp}` : `食单 · ${dateStamp}`;
+    ctx.save();
+    const wmSize = Math.round(16 * scale);
+    ctx.font = `600 ${wmSize}px ${fontFamily}`;
+    const wmText = `🍲 ${stampTitle}`;
+    const wmW = Math.round(ctx.measureText(wmText).width + 20 * scale);
+    const wmH = Math.round(wmSize + 12 * scale);
+    const wmX = w - wmW - margin;
+    const wmY = h - wmH - margin;
+    traceRoundRect(ctx, wmX, wmY, wmW, wmH, wmH / 2);
+    ctx.fillStyle = "rgba(31, 25, 21, 0.56)";
+    ctx.fill();
+    ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+    ctx.textBaseline = "middle";
+    ctx.fillText(wmText, wmX + 10 * scale, wmY + wmH / 2 + 0.5);
+    ctx.restore();
+
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.88);
+    const blob = await new Promise((resolve, reject) => {
+      canvas.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error("成图导出失败"))),
+        "image/jpeg",
+        0.88
+      );
+    });
+    return { blob, dataUrl };
+  }
+
+  /** 下载或分享保存美食成图（兼容桌面浏览器与 iPhone Safari/PWA） */
+  async function downloadImageUrl(url, filename = "shidan-food.jpg") {
+    const safe = String(url || "").trim();
+    if (!safe) return;
+    const cleanName = String(filename || "shidan-food.jpg").replace(/[\\/:*?"<>|\s]+/g, "_");
+
+    try {
+      let blob;
+      if (safe.startsWith("data:")) {
+        const resp = await fetch(safe);
+        blob = await resp.blob();
+      } else {
+        const resp = await fetch(safe, { mode: "cors" });
+        if (!resp.ok) throw new Error("fetch failed");
+        blob = await resp.blob();
+      }
+
+      // iPhone PWA 支持原生系统分享保存到「照片」
+      const isIos = /iPhone|iPad|iPod/i.test(window.navigator.userAgent || "");
+      if (isIos && navigator.share && typeof File === "function") {
+        const file = new File([blob], cleanName, { type: blob.type || "image/jpeg" });
+        if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+          try {
+            await navigator.share({ files: [file], title: "食单 · 带标签美食图" });
+            showToast("已调起系统分享，可直接点「存储图像」✓");
+            return;
+          } catch (shareErr) {
+            if (shareErr && shareErr.name === "AbortError") return;
+          }
+        }
+      }
+
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = objUrl;
+      a.download = cleanName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(objUrl), 2500);
+      showToast("已开始保存图片（iPhone 也可直接长按大图存至相册）✓");
+    } catch (_) {
+      window.open(safe, "_blank", "noopener,noreferrer");
+      showToast("已在新标签页打开大图，长按或右键即可保存");
+    }
+  }
+
+  /**
+   * 创建可复用的图上菜品标签编辑器控制器
+   * 同时服务「拍照识图打标」和「历史打卡修改标签」，支持点击改字、拖拽移位、点图空白处新增
+   */
+  function createTagEditorController({ stageEl, overlayEl, chipsEl, onChange }) {
+    let tags = [];
+    let activeId = null;
+
+    function notifyChange() {
+      if (typeof onChange === "function") onChange(getCleanTags());
+    }
+
+    function getTags() {
+      return tags;
+    }
+
+    function getCleanTags() {
+      return tags
+        .map((t, idx) => ({
+          id: t.id,
+          label: String(t.label || "").trim().slice(0, 24),
+          x: Math.max(8, Math.min(92, Math.round(Number(t.x) * 10) / 10)),
+          y: Math.max(8, Math.min(92, Math.round(Number(t.y) * 10) / 10))
+        }))
+        .filter((t) => t.label.length > 0);
+    }
+
+    function setTags(nextTags) {
+      tags = (Array.isArray(nextTags) ? nextTags : [])
+        .map((t, idx) => sanitizeDishTag(t, idx))
+        .filter(Boolean);
+      activeId = tags[0] ? tags[0].id : null;
+      render();
+      notifyChange();
+    }
+
+    function selectTag(id, focusInput = false) {
+      activeId = id;
+      if (overlayEl) {
+        overlayEl.querySelectorAll(".photo-tag-pin").forEach((el) => {
+          el.classList.toggle("is-active", el.dataset.tagId === id);
+        });
+      }
+      if (chipsEl) {
+        chipsEl.querySelectorAll(".tag-edit-chip").forEach((el) => {
+          el.classList.toggle("is-active", el.dataset.tagId === id);
+        });
+        if (focusInput && id) {
+          const input = chipsEl.querySelector(`.tag-edit-input[data-tag-input="${CSS.escape(id)}"]`);
+          if (input) {
+            input.focus();
+            input.select();
+          }
+        }
+      }
+    }
+
+    function addTag(x = null, y = null, defaultLabel = "新菜品") {
+      if (tags.length >= 12) {
+        showToast("单张图片最多添加 12 个菜品标签");
+        return null;
+      }
+      const idx = tags.length;
+      const posX = x !== null ? Math.max(8, Math.min(92, Math.round(x * 10) / 10)) : (26 + ((idx * 19) % 48));
+      const posY = y !== null ? Math.max(8, Math.min(92, Math.round(y * 10) / 10)) : (28 + ((idx * 17) % 46));
+      const newTag = {
+        id: `tag_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        label: defaultLabel,
+        x: posX,
+        y: posY
+      };
+      tags.push(newTag);
+      activeId = newTag.id;
+      render();
+      selectTag(newTag.id, true);
+      notifyChange();
+      return newTag;
+    }
+
+    function removeTag(id) {
+      tags = tags.filter((t) => t.id !== id);
+      if (activeId === id) {
+        activeId = tags[0] ? tags[0].id : null;
+      }
+      render();
+      notifyChange();
+    }
+
+    function renderPins() {
+      if (!overlayEl) return;
+      overlayEl.innerHTML = tags
+        .map((tag) => {
+          const flipCls = tag.x > 62 ? "is-flip-left" : "";
+          const activeCls = tag.id === activeId ? "is-active" : "";
+          const displayLabel = tag.label.trim() || "点此命名";
+          return `
+            <div class="photo-tag-pin ${flipCls} ${activeCls}" data-tag-id="${escapeHtml(tag.id)}" style="left:${tag.x}%;top:${tag.y}%;">
+              <span class="photo-tag-dot" aria-hidden="true"></span>
+              <span class="photo-tag-stem" aria-hidden="true"></span>
+              <span class="photo-tag-pill">${escapeHtml(displayLabel)}</span>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    function renderChips() {
+      if (!chipsEl) return;
+      if (tags.length === 0) {
+        chipsEl.innerHTML = '<p class="tag-empty-hint">暂无菜品标签，直接点击照片中菜品位置或点「＋ 加标签」即可标注。</p>';
+        return;
+      }
+      chipsEl.innerHTML = tags
+        .map((tag) => {
+          const activeCls = tag.id === activeId ? "is-active" : "";
+          return `
+            <div class="tag-edit-chip ${activeCls}" data-tag-id="${escapeHtml(tag.id)}">
+              <span class="tag-edit-dot" aria-hidden="true"></span>
+              <input
+                type="text"
+                class="tag-edit-input"
+                data-tag-input="${escapeHtml(tag.id)}"
+                value="${escapeHtml(tag.label)}"
+                maxlength="24"
+                placeholder="输入菜品名"
+                aria-label="修改菜品标签文字"
+              />
+              <button type="button" class="tag-edit-remove" data-tag-remove="${escapeHtml(tag.id)}" aria-label="删除该标签">×</button>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    function render() {
+      renderPins();
+      renderChips();
+    }
+
+    // 绑定拖拽与点击交互（支持鼠标与 iPhone 触摸）
+    if (stageEl && overlayEl) {
+      let dragState = null;
+
+      overlayEl.addEventListener("pointerdown", (e) => {
+        const pin = e.target.closest(".photo-tag-pin");
+        if (!pin) return;
+        const tagId = pin.dataset.tagId;
+        const tag = tags.find((t) => t.id === tagId);
+        if (!tag) return;
+
+        e.stopPropagation();
+        const rect = stageEl.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+
+        dragState = {
+          tagId,
+          pin,
+          pointerId: e.pointerId,
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          rect,
+          moved: false
+        };
+        try {
+          pin.setPointerCapture(e.pointerId);
+        } catch (_) {}
+      });
+
+      overlayEl.addEventListener("pointermove", (e) => {
+        if (!dragState || e.pointerId !== dragState.pointerId) return;
+        const dx = e.clientX - dragState.startClientX;
+        const dy = e.clientY - dragState.startClientY;
+        if (!dragState.moved && Math.hypot(dx, dy) < 6) return;
+
+        dragState.moved = true;
+        dragState.pin.classList.add("is-dragging");
+
+        const tag = tags.find((t) => t.id === dragState.tagId);
+        if (!tag) return;
+        const pctX = ((e.clientX - dragState.rect.left) / dragState.rect.width) * 100;
+        const pctY = ((e.clientY - dragState.rect.top) / dragState.rect.height) * 100;
+        tag.x = Math.max(8, Math.min(92, Math.round(pctX * 10) / 10));
+        tag.y = Math.max(8, Math.min(92, Math.round(pctY * 10) / 10));
+
+        dragState.pin.style.left = `${tag.x}%`;
+        dragState.pin.style.top = `${tag.y}%`;
+        dragState.pin.classList.toggle("is-flip-left", tag.x > 62);
+      });
+
+      function endDrag(e) {
+        if (!dragState || e.pointerId !== dragState.pointerId) return;
+        const { tagId, pin, moved } = dragState;
+        pin.classList.remove("is-dragging");
+        dragState = null;
+
+        if (moved) {
+          selectTag(tagId, false);
+          notifyChange();
+        } else {
+          // 轻点照片上的标签 -> 立即高亮并聚焦修改文字！
+          selectTag(tagId, true);
+        }
+      }
+
+      overlayEl.addEventListener("pointerup", endDrag);
+      overlayEl.addEventListener("pointercancel", endDrag);
+
+      // 点击照片空白处：直接在该位置新增一个菜品标签并等待输入文字
+      stageEl.addEventListener("click", (e) => {
+        if (e.target.closest(".photo-tag-pin")) return;
+        const rect = stageEl.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        const pctX = ((e.clientX - rect.left) / rect.width) * 100;
+        const pctY = ((e.clientY - rect.top) / rect.height) * 100;
+        addTag(pctX, pctY, "");
+      });
+    }
+
+    // 底部标签编辑栏：实时同步文字到照片叠加层（绝不重建 DOM 避免打断中文输入法）
+    if (chipsEl) {
+      chipsEl.addEventListener("input", (e) => {
+        const input = e.target.closest(".tag-edit-input");
+        if (!input) return;
+        const tagId = input.dataset.tagInput;
+        const tag = tags.find((t) => t.id === tagId);
+        if (!tag) return;
+        tag.label = input.value.slice(0, 24);
+        const pinPill = overlayEl && overlayEl.querySelector(`.photo-tag-pin[data-tag-id="${CSS.escape(tagId)}"] .photo-tag-pill`);
+        if (pinPill) {
+          pinPill.textContent = tag.label.trim() || "点此命名";
+        }
+        notifyChange();
+      });
+
+      chipsEl.addEventListener("focusin", (e) => {
+        const input = e.target.closest(".tag-edit-input");
+        if (!input) return;
+        selectTag(input.dataset.tagInput, false);
+      });
+
+      chipsEl.addEventListener("click", (e) => {
+        const rmBtn = e.target.closest("[data-tag-remove]");
+        if (rmBtn) {
+          removeTag(rmBtn.dataset.tagRemove);
+        }
+      });
+    }
+
+    return { getTags, getCleanTags, setTags, addTag, removeTag, selectTag, render };
+  }
+
+  const cameraTagEditor = createTagEditorController({
+    stageEl: dom.cameraTagStage,
+    overlayEl: dom.cameraTagOverlay,
+    chipsEl: dom.cameraTagsEditor
+  });
+
+  const reeditTagEditor = createTagEditorController({
+    stageEl: dom.reeditTagStage,
+    overlayEl: dom.reeditTagOverlay,
+    chipsEl: dom.reeditTagsEditor
+  });
+
+  function openPhotoLightbox(url, caption = "", filename = "shidan-food.jpg") {
+    const raw = String(url || "").trim();
+    const valid = raw.startsWith("data:image/") ? raw : sanitizeHttpUrl(raw);
+    if (!valid || !dom.photoLightbox) return;
+    state.lightbox.url = valid;
+    state.lightbox.filename = filename || "shidan-food.jpg";
+    dom.lightboxImg.src = valid;
     dom.lightboxCaption.textContent = caption;
     dom.photoLightbox.hidden = false;
     dom.photoLightbox.setAttribute("aria-hidden", "false");
@@ -2270,16 +3058,26 @@
     dom.photoLightbox.hidden = true;
     dom.photoLightbox.setAttribute("aria-hidden", "true");
     dom.lightboxImg.removeAttribute("src");
-    if (dom.editorModal.hidden && dom.backupModal.hidden && dom.cameraModal.hidden) {
+    state.lightbox.url = "";
+    if (
+      dom.editorModal.hidden &&
+      dom.backupModal.hidden &&
+      dom.cameraModal.hidden &&
+      (!dom.tagEditModal || dom.tagEditModal.hidden)
+    ) {
       document.body.classList.remove("modal-open");
     }
   }
 
   function resetCameraModalState() {
     state.camera.photoUrl = "";
+    state.camera.rawDataUrl = "";
+    state.camera.rawUploadPromise = null;
     state.camera.aiResult = null;
     state.camera.uploading = false;
     state.camera.recognizing = false;
+    state.camera.saving = false;
+    cameraTagEditor.setTags([]);
 
     if (dom.cameraCaptureInput) dom.cameraCaptureInput.value = "";
     if (dom.cameraGalleryInput) dom.cameraGalleryInput.value = "";
@@ -2305,7 +3103,41 @@
   function closeCameraModal() {
     dom.cameraModal.hidden = true;
     dom.cameraModal.setAttribute("aria-hidden", "true");
-    document.body.classList.remove("modal-open");
+    if (dom.editorModal.hidden && dom.backupModal.hidden && (!dom.tagEditModal || dom.tagEditModal.hidden)) {
+      document.body.classList.remove("modal-open");
+    }
+  }
+
+  /** 生成并上传带菜品标签的打卡成图（若无标签则直接复用原图） */
+  async function bakeAndUploadTaggedPhoto(sourceUrl, rawRemoteUrl, dishTags, meta = {}) {
+    const cleanTags = (Array.isArray(dishTags) ? dishTags : [])
+      .map((t, idx) => sanitizeDishTag(t, idx))
+      .filter(Boolean);
+
+    if (!sourceUrl) {
+      return { rawPhotoUrl: rawRemoteUrl || "", annotatedPhotoUrl: rawRemoteUrl || "", dishTags: cleanTags };
+    }
+
+    if (cleanTags.length === 0) {
+      return { rawPhotoUrl: rawRemoteUrl || "", annotatedPhotoUrl: rawRemoteUrl || "", dishTags: [] };
+    }
+
+    try {
+      const rendered = await renderTaggedPhotoBlob(sourceUrl, cleanTags, meta);
+      const annotatedUrl = await uploadFoodPhotoBlob(rendered.blob);
+      return {
+        rawPhotoUrl: rawRemoteUrl || annotatedUrl,
+        annotatedPhotoUrl: annotatedUrl,
+        dishTags: cleanTags
+      };
+    } catch (err) {
+      console.warn("生成或上传带标成图失败，回退至原图：", err);
+      return {
+        rawPhotoUrl: rawRemoteUrl || "",
+        annotatedPhotoUrl: rawRemoteUrl || "",
+        dishTags: cleanTags
+      };
+    }
   }
 
   function renderCameraMatchRows(container, items) {
@@ -2330,7 +3162,7 @@
               </div>
             </div>
             <button type="button" class="btn btn-primary btn-sm" data-camera-checkin="${escapeHtml(item.id)}">
-              打卡并存图
+              打卡并存成图
             </button>
           </div>
         `;
@@ -2354,54 +3186,143 @@
     renderCameraMatchRows(dom.cameraManualList, candidates);
   }
 
-  function handleCameraCheckInWithPhoto(itemId) {
+  async function handleCameraCheckInWithPhoto(itemId, triggerBtn = null) {
+    if (state.camera.saving) return;
     const item = store.items.find((i) => i.id === itemId);
     if (!item) return;
 
-    if (state.camera.photoUrl) {
-      item.photoUrl = state.camera.photoUrl;
+    state.camera.saving = true;
+    const originalBtnText = triggerBtn ? triggerBtn.textContent : "";
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.textContent = "生成成图中…";
     }
-    closeCameraModal();
-    handleCheckIn(itemId, false);
+
+    try {
+      if (state.camera.rawUploadPromise) {
+        await state.camera.rawUploadPromise.catch(() => {});
+      }
+
+      const editedTags = cameraTagEditor.getCleanTags();
+      const todayStr = getLocalDateStr(0);
+      const baked = await bakeAndUploadTaggedPhoto(
+        state.camera.rawDataUrl,
+        state.camera.photoUrl,
+        editedTags,
+        { title: item.name, dateStr: todayStr }
+      );
+
+      const note = state.camera.aiResult && state.camera.aiResult.note ? state.camera.aiResult.note : "";
+      closeCameraModal();
+      handleCheckIn(itemId, false, {
+        eatenAt: todayStr,
+        rawPhotoUrl: baked.rawPhotoUrl,
+        annotatedPhotoUrl: baked.annotatedPhotoUrl,
+        dishTags: baked.dishTags,
+        note,
+        showPhotoToast: Boolean(baked.annotatedPhotoUrl)
+      });
+    } finally {
+      state.camera.saving = false;
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        triggerBtn.textContent = originalBtnText;
+      }
+    }
   }
 
-  function handleCameraSaveAsNew(targetEntryType = "shop") {
-    const ai = state.camera.aiResult;
-    const photoUrl = state.camera.photoUrl;
-    const entryType = targetEntryType === "dish" ? "dish" : "shop";
-    closeCameraModal();
-    openEditorModal(null, { entryType });
+  async function handleCameraSaveAsNew(targetEntryType = "shop") {
+    if (state.camera.saving) return;
+    state.camera.saving = true;
 
-    state.editor.autoCheckInOnSave = true;
-    dom.editorSubmitBtn.textContent = "保存并今日打卡";
-
-    if (photoUrl) {
-      dom.fieldPhotoUrl.value = photoUrl;
-      renderEditorPhotoPreview();
+    const btn = targetEntryType === "dish" ? dom.cameraSaveAsDishBtn : dom.cameraSaveAsNewBtn;
+    const origText = btn ? btn.textContent : "";
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "正在生成带标图…";
     }
 
-    if (ai) {
-      if (entryType === "dish") {
-        const dishNames = Array.isArray(ai.dishes) && ai.dishes.length ? ai.dishes.join("、") : (ai.suggestedName || "");
-        dom.fieldName.value = dishNames;
-        state.editor.cuisine = ai.dishCategory && DISH_CATEGORY_ICON_MAP[ai.dishCategory]
-          ? ai.dishCategory
-          : mapToDishCategory(ai.cuisine);
-      } else {
-        if (ai.suggestedName) dom.fieldName.value = ai.suggestedName;
-        state.editor.cuisine = SHOP_CUISINE_ICON_MAP[ai.cuisine] ? ai.cuisine : mapToShopCuisine(ai.cuisine);
-        dom.fieldDishes.value = Array.isArray(ai.dishes) ? ai.dishes.join("、") : "";
+    try {
+      if (state.camera.rawUploadPromise) {
+        await state.camera.rawUploadPromise.catch(() => {});
       }
+
+      const ai = state.camera.aiResult;
+      const editedTags = cameraTagEditor.getCleanTags();
+      const editedDishNames = editedTags.map((t) => t.label);
+      const todayStr = getLocalDateStr(0);
+      const titleHint = (ai && ai.suggestedName) || editedDishNames[0] || "美味打卡";
+
+      const baked = await bakeAndUploadTaggedPhoto(
+        state.camera.rawDataUrl,
+        state.camera.photoUrl,
+        editedTags,
+        { title: titleHint, dateStr: todayStr }
+      );
+
+      const entryType = targetEntryType === "dish" ? "dish" : "shop";
+      closeCameraModal();
+      openEditorModal(null, { entryType });
+
+      state.editor.autoCheckInOnSave = true;
+      state.editor.pendingCheckIn = {
+        eatenAt: todayStr,
+        rawPhotoUrl: baked.rawPhotoUrl,
+        annotatedPhotoUrl: baked.annotatedPhotoUrl,
+        dishTags: baked.dishTags,
+        note: ai && ai.note ? ai.note : ""
+      };
+      dom.editorSubmitBtn.textContent = "保存并今日打卡";
+
+      const displayPhoto = baked.annotatedPhotoUrl || baked.rawPhotoUrl;
+      if (displayPhoto) {
+        dom.fieldPhotoUrl.value = displayPhoto;
+        renderEditorPhotoPreview();
+      }
+
+      if (entryType === "dish") {
+        const dishNames = editedDishNames.length
+          ? editedDishNames.join("、")
+          : ai && Array.isArray(ai.dishes) && ai.dishes.length
+            ? ai.dishes.join("、")
+            : (ai && ai.suggestedName) || "";
+        dom.fieldName.value = dishNames;
+        state.editor.cuisine = ai && ai.dishCategory && DISH_CATEGORY_ICON_MAP[ai.dishCategory]
+          ? ai.dishCategory
+          : mapToDishCategory(ai ? ai.cuisine : "");
+      } else {
+        if (ai && ai.suggestedName) {
+          dom.fieldName.value = ai.suggestedName;
+        } else if (editedDishNames[0]) {
+          dom.fieldName.value = editedDishNames[0];
+        }
+        state.editor.cuisine = ai && SHOP_CUISINE_ICON_MAP[ai.cuisine] ? ai.cuisine : mapToShopCuisine(ai ? ai.cuisine : "");
+        const finalDishes = editedDishNames.length
+          ? editedDishNames
+          : (ai && Array.isArray(ai.dishes) ? ai.dishes : []);
+        dom.fieldDishes.value = finalDishes.join("、");
+      }
+
       state.editor.status = "favorite";
       state.editor.rating = 4;
-      state.editor.scenes = new Set(Array.isArray(ai.scenes) && ai.scenes.length ? ai.scenes.filter((s) => SCENES.includes(s)) : ["堂食"]);
-      dom.fieldNote.value = ai.note || "";
+      state.editor.scenes = new Set(
+        ai && Array.isArray(ai.scenes) && ai.scenes.length
+          ? ai.scenes.filter((s) => SCENES.includes(s))
+          : ["堂食"]
+      );
+      dom.fieldNote.value = (ai && ai.note) || "";
 
       applyEditorEntryTypeUI();
       renderEditorStatusButtons();
       renderEditorStars();
       renderEditorScenes();
       renderDishesPreview();
+    } finally {
+      state.camera.saving = false;
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = origText;
+      }
     }
   }
 
@@ -2414,14 +3335,20 @@
     dom.cameraManualSection.classList.remove("is-hidden");
     dom.cameraNewAction.classList.remove("is-hidden");
 
+    cameraTagEditor.setTags([]);
+    state.camera.photoUrl = "";
+    state.camera.rawDataUrl = "";
+    state.camera.aiResult = null;
+
     dom.cameraUploadBadge.className = "camera-pill";
     dom.cameraUploadBadge.textContent = "正在压缩图片…";
     dom.cameraAiBadge.className = "camera-pill is-accent";
-    dom.cameraAiBadge.textContent = "准备 AI 识图…";
+    dom.cameraAiBadge.textContent = "准备 AI 识图打标…";
 
     let compressed;
     try {
       compressed = await compressImageFile(file, 1080, 0.82);
+      state.camera.rawDataUrl = compressed.dataUrl;
       dom.cameraPreviewImg.src = compressed.dataUrl;
     } catch (err) {
       dom.cameraUploadBadge.className = "camera-pill is-warn";
@@ -2431,14 +3358,14 @@
 
     renderCameraManualList();
 
-    // 并行执行：1) 上传到 Supabase Storage 存图；2) 调用智谱视觉云函数识别匹配
+    // 并行执行：1) 上传原图到 Supabase Storage；2) 调用智谱视觉云函数识别菜品与图上坐标
     state.camera.uploading = true;
-    dom.cameraUploadBadge.textContent = "正在存图到云端…";
+    dom.cameraUploadBadge.textContent = "正在存原图到云端…";
     const uploadPromise = uploadFoodPhotoBlob(compressed.blob)
       .then((publicUrl) => {
         state.camera.photoUrl = publicUrl;
         dom.cameraUploadBadge.className = "camera-pill is-ok";
-        dom.cameraUploadBadge.textContent = "✓ 实拍图已上传云端";
+        dom.cameraUploadBadge.textContent = "✓ 原图已存云端";
       })
       .catch((err) => {
         console.warn("上传美食图片失败：", err);
@@ -2448,9 +3375,10 @@
       .finally(() => {
         state.camera.uploading = false;
       });
+    state.camera.rawUploadPromise = uploadPromise;
 
     state.camera.recognizing = true;
-    dom.cameraAiBadge.textContent = "✨ 智谱 AI 识图中…";
+    dom.cameraAiBadge.textContent = "✨ 智谱 AI 识图打标中…";
     const catalogBrief = store.items
       .filter((i) => i.status !== "avoid")
       .slice(0, 120)
@@ -2478,21 +3406,29 @@
       .then((res) => {
         if (res && res.ok && res.data) {
           state.camera.aiResult = res.data;
-          dom.cameraAiBadge.className = "camera-pill is-ok";
-          dom.cameraAiBadge.textContent = "✓ AI 识别完成";
 
-          const dishesHtml = res.data.dishes && res.data.dishes.length
-            ? `<div class="dishes-block"><span class="dishes-label">识别菜品</span>${res.data.dishes
-                .map((d) => `<span class="dish-pill">${escapeHtml(d)}</span>`)
-                .join("")}</div>`
-            : "";
+          // 若用户在 AI 返回前尚未手动打标，则自动铺上 AI 识别的菜品坐标标签
+          if (cameraTagEditor.getTags().length === 0) {
+            const incomingTags =
+              Array.isArray(res.data.dishTags) && res.data.dishTags.length > 0
+                ? res.data.dishTags
+                : (Array.isArray(res.data.dishes) ? res.data.dishes : []).map((label, idx) => ({
+                    label,
+                    x: 28 + ((idx * 22) % 48),
+                    y: 36 + ((idx * 18) % 38)
+                  }));
+            cameraTagEditor.setTags(incomingTags);
+          }
+
+          const tagCount = cameraTagEditor.getCleanTags().length;
+          dom.cameraAiBadge.className = "camera-pill is-ok";
+          dom.cameraAiBadge.textContent = tagCount > 0 ? `✓ 已自动打标 ${tagCount} 道菜` : "✓ AI 识别完成";
 
           dom.cameraAiResult.innerHTML = `
             <div class="camera-ai-head">
               <span class="camera-ai-title">✨ ${escapeHtml(res.data.dishSummary || res.data.suggestedName)}</span>
               <span class="mini-tag">${CUISINE_ICON_MAP[res.data.cuisine] || "🍽️"} ${escapeHtml(res.data.cuisine)}</span>
             </div>
-            ${dishesHtml}
             ${res.data.note ? `<p class="camera-ai-note">${escapeHtml(res.data.note)}</p>` : ""}
           `;
           dom.cameraAiResult.classList.remove("is-hidden");
@@ -2510,16 +3446,16 @@
           renderCameraManualList();
         } else {
           dom.cameraAiBadge.className = "camera-pill is-warn";
-          dom.cameraAiBadge.textContent = res && res.code === "MISSING_API_KEY" ? "待配置智谱 Key" : "识图暂不可用";
-          dom.cameraAiResult.innerHTML = `<p class="camera-ai-warn">${escapeHtml((res && res.error) || "暂无法自动识图，请直接从下方选择店铺完成带图打卡")}</p>`;
+          dom.cameraAiBadge.textContent = res && res.code === "MISSING_API_KEY" ? "待配置智谱 Key" : "可手动点图打标";
+          dom.cameraAiResult.innerHTML = `<p class="camera-ai-warn">${escapeHtml((res && res.error) || "暂无法自动识图，你可以直接点照片手动打标签并打卡")}</p>`;
           dom.cameraAiResult.classList.remove("is-hidden");
         }
       })
       .catch((err) => {
         console.warn("调用识图云函数失败：", err);
         dom.cameraAiBadge.className = "camera-pill is-warn";
-        dom.cameraAiBadge.textContent = "网络异常";
-        dom.cameraAiResult.innerHTML = '<p class="camera-ai-warn">连接识图服务超时，请直接从下方手动选店完成带图打卡。</p>';
+        dom.cameraAiBadge.textContent = "网络异常（可手动打标）";
+        dom.cameraAiResult.innerHTML = '<p class="camera-ai-warn">连接识图服务超时，你可以直接点击照片给菜品打标签再选店打卡。</p>';
         dom.cameraAiResult.classList.remove("is-hidden");
       })
       .finally(() => {
@@ -2527,6 +3463,278 @@
       });
 
     await Promise.allSettled([uploadPromise, aiPromise]);
+  }
+
+  /* ========================================================================
+     11.6 视图三：打卡记录相册渲染与历史标签再编辑
+     ======================================================================== */
+  function openCheckinsForItem(itemId) {
+    state.checkins.itemId = itemId || null;
+    state.checkins.query = "";
+    state.checkins.filter = "all";
+    if (dom.checkinsSearchInput) dom.checkinsSearchInput.value = "";
+    switchView("checkins");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function renderCheckins() {
+    if (!dom.checkinsGrid) return;
+
+    const filterItemId = state.checkins.itemId;
+    const scopedAll = filterItemId
+      ? store.checkins.filter((c) => c.foodItemId === filterItemId)
+      : store.checkins;
+
+    if (dom.checkinsItemFilterBar && dom.checkinsItemFilterText) {
+      if (filterItemId) {
+        const targetItem = store.items.find((i) => i.id === filterItemId);
+        const label = targetItem ? targetItem.name : (scopedAll[0] ? scopedAll[0].itemName : "指定食单");
+        dom.checkinsItemFilterText.textContent = `当前仅看「${label}」的打卡记录（共 ${scopedAll.length} 条）`;
+        dom.checkinsItemFilterBar.classList.remove("is-hidden");
+      } else {
+        dom.checkinsItemFilterBar.classList.add("is-hidden");
+      }
+    }
+
+    const photoCount = scopedAll.filter((c) => Boolean(c.annotatedPhotoUrl || c.rawPhotoUrl)).length;
+    if (dom.checkinsTabAllCount) dom.checkinsTabAllCount.textContent = String(scopedAll.length);
+    if (dom.checkinsTabPhotoCount) dom.checkinsTabPhotoCount.textContent = String(photoCount);
+
+    if (dom.checkinsFilterTabs) {
+      dom.checkinsFilterTabs.querySelectorAll("[data-checkins-filter]").forEach((tab) => {
+        const active = tab.dataset.checkinsFilter === state.checkins.filter;
+        tab.classList.toggle("is-active", active);
+        tab.setAttribute("aria-selected", String(active));
+      });
+    }
+
+    const kw = state.checkins.query.trim().toLowerCase();
+    if (dom.checkinsSearchClear) {
+      dom.checkinsSearchClear.classList.toggle("is-hidden", !kw);
+    }
+
+    const filtered = scopedAll.filter((c) => {
+      if (state.checkins.filter === "photo" && !(c.annotatedPhotoUrl || c.rawPhotoUrl)) return false;
+      if (kw) {
+        const hay = [
+          c.itemName,
+          c.eatenAt,
+          c.note,
+          ...(Array.isArray(c.dishTags) ? c.dishTags.map((t) => t.label) : [])
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(kw)) return false;
+      }
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      const hasSearch = Boolean(kw || state.checkins.filter !== "all");
+      dom.checkinsGrid.innerHTML = `
+        <div class="library-empty">
+          <div class="library-empty-icon" aria-hidden="true">${hasSearch ? "🔍" : "📸"}</div>
+          <h3>${hasSearch ? "没有找到匹配的打卡记录" : "还没有打卡照片记录"}</h3>
+          <p>${
+            hasSearch
+              ? "换个菜名关键词或切换回「全部记录」试试"
+              : "点一下右上角「📷 拍照记一餐」，AI 会自动给照片里的菜品打上标签，支持自由修改文字并永久留档！"
+          }</p>
+          ${
+            hasSearch
+              ? '<button type="button" class="btn btn-secondary btn-sm" id="checkins-reset-filter-btn">显示全部记录</button>'
+              : '<button type="button" class="btn btn-primary btn-sm" id="checkins-empty-camera-btn">📷 去拍第一张美食图</button>'
+          }
+        </div>
+      `;
+      return;
+    }
+
+    dom.checkinsGrid.innerHTML = filtered
+      .map((c) => {
+        const linkedItem = c.foodItemId ? store.items.find((i) => i.id === c.foodItemId) : null;
+        const icon = linkedItem ? (CUISINE_ICON_MAP[linkedItem.cuisine] || "🍽️") : "🍽️";
+        const displayPhoto = sanitizeHttpUrl(c.annotatedPhotoUrl || c.rawPhotoUrl);
+        const tagCount = Array.isArray(c.dishTags) ? c.dishTags.length : 0;
+        const timeText = formatCheckinDateTime(c.eatenAt, c.createdAt);
+
+        const photoHtml = displayPhoto
+          ? `
+            <button
+              type="button"
+              class="checkin-photo-btn"
+              data-zoom-photo="${escapeHtml(displayPhoto)}"
+              data-zoom-caption="${escapeHtml(`${c.itemName} · ${c.eatenAt}`)}"
+              data-zoom-filename="${escapeHtml(`${c.itemName}-${c.eatenAt}.jpg`)}"
+              aria-label="放大查看 ${escapeHtml(c.itemName)} 打卡成图"
+            >
+              <img src="${escapeHtml(displayPhoto)}" alt="${escapeHtml(c.itemName)} 打卡图" loading="lazy" />
+              ${tagCount > 0 ? `<span class="checkin-photo-badge">🏷️ ${tagCount} 道菜</span>` : ""}
+            </button>
+          `
+          : "";
+
+        const tagsHtml =
+          tagCount > 0
+            ? `<div class="checkin-dish-tags">${c.dishTags
+                .map((t) => `<span class="checkin-dish-pill">🏷️ ${escapeHtml(t.label)}</span>`)
+                .join("")}</div>`
+            : "";
+
+        const noteHtml = c.note ? `<p class="checkin-note">${escapeHtml(c.note)}</p>` : "";
+
+        const editTagBtn = displayPhoto
+          ? `<button type="button" class="card-action-btn is-checkin" data-checkin-reedit="${escapeHtml(c.id)}">✏️ 改图上标签</button>`
+          : "";
+        const downloadBtn = displayPhoto
+          ? `<button type="button" class="card-action-btn" data-checkin-download="${escapeHtml(c.id)}">存图</button>`
+          : "";
+
+        return `
+          <article class="checkin-card">
+            <div class="checkin-card-head">
+              <div class="checkin-title-group">
+                <div class="cuisine-avatar cuisine-avatar-sm" aria-hidden="true">${icon}</div>
+                <div class="checkin-title-text">
+                  <h3 class="checkin-item-name">${escapeHtml(c.itemName)}</h3>
+                  <div class="checkin-time-meta">${escapeHtml(timeText)}</div>
+                </div>
+              </div>
+              <span class="mini-tag">${escapeHtml(c.eatenAt)}</span>
+            </div>
+
+            ${photoHtml}
+            ${tagsHtml}
+            ${noteHtml}
+
+            <div class="checkin-footer">
+              <div class="checkin-actions">
+                ${editTagBtn}
+                ${downloadBtn}
+                <button type="button" class="card-action-btn is-delete" data-checkin-delete="${escapeHtml(c.id)}">删除</button>
+              </div>
+            </div>
+          </article>
+        `;
+      })
+      .join("");
+  }
+
+  function openTagReeditModal(checkinId) {
+    const checkin = store.checkins.find((c) => c.id === checkinId);
+    if (!checkin) return;
+    const basePhoto = sanitizeHttpUrl(checkin.rawPhotoUrl || checkin.annotatedPhotoUrl);
+    if (!basePhoto || !dom.tagEditModal) {
+      showToast("这条打卡记录没有关联图片");
+      return;
+    }
+
+    state.reedit.checkinId = checkin.id;
+    state.reedit.rawPhotoUrl = basePhoto;
+    state.reedit.saving = false;
+
+    dom.reeditPreviewImg.src = basePhoto;
+    if (dom.reeditCheckinNote) dom.reeditCheckinNote.value = checkin.note || "";
+    reeditTagEditor.setTags(checkin.dishTags || []);
+
+    dom.tagEditModal.hidden = false;
+    dom.tagEditModal.setAttribute("aria-hidden", "false");
+    document.body.classList.add("modal-open");
+  }
+
+  function closeTagReeditModal() {
+    if (!dom.tagEditModal) return;
+    dom.tagEditModal.hidden = true;
+    dom.tagEditModal.setAttribute("aria-hidden", "true");
+    state.reedit.checkinId = null;
+    state.reedit.rawPhotoUrl = "";
+    if (dom.editorModal.hidden && dom.backupModal.hidden && dom.cameraModal.hidden) {
+      document.body.classList.remove("modal-open");
+    }
+  }
+
+  async function saveTagReeditModal() {
+    if (state.reedit.saving || !state.reedit.checkinId) return;
+    const checkin = store.checkins.find((c) => c.id === state.reedit.checkinId);
+    if (!checkin) return;
+
+    state.reedit.saving = true;
+    const origText = dom.tagEditSaveBtn.textContent;
+    dom.tagEditSaveBtn.disabled = true;
+    dom.tagEditSaveBtn.textContent = "正在重新生成成图…";
+
+    try {
+      const editedTags = reeditTagEditor.getCleanTags();
+      const basePhoto = state.reedit.rawPhotoUrl || checkin.rawPhotoUrl || checkin.annotatedPhotoUrl;
+      const baked = await bakeAndUploadTaggedPhoto(
+        basePhoto,
+        basePhoto,
+        editedTags,
+        { title: checkin.itemName, dateStr: checkin.eatenAt }
+      );
+
+      checkin.dishTags = baked.dishTags;
+      checkin.rawPhotoUrl = baked.rawPhotoUrl;
+      checkin.annotatedPhotoUrl = baked.annotatedPhotoUrl;
+      checkin.note = dom.reeditCheckinNote ? dom.reeditCheckinNote.value.trim().slice(0, 160) : checkin.note;
+      checkin.updatedAt = Date.now();
+
+      // 若这是关联食单最近的一条带图打卡，同步更新食单封面图与必点菜
+      if (checkin.foodItemId) {
+        const linked = store.items.find((i) => i.id === checkin.foodItemId);
+        const latestPhotoCheckin = store.checkins.find(
+          (c) => c.foodItemId === checkin.foodItemId && (c.annotatedPhotoUrl || c.rawPhotoUrl)
+        );
+        if (linked && latestPhotoCheckin && latestPhotoCheckin.id === checkin.id && checkin.annotatedPhotoUrl) {
+          linked.photoUrl = checkin.annotatedPhotoUrl;
+          if (linked.entryType !== "dish" && editedTags.length > 0) {
+            linked.dishes = Array.from(
+              new Set([...(linked.dishes || []), ...editedTags.map((t) => t.label)])
+            ).slice(0, 12);
+          }
+          linked.updatedAt = Date.now();
+          CloudSync.upsertItems(linked);
+        }
+      }
+
+      saveStore(store);
+      closeTagReeditModal();
+      renderAll();
+      CloudSync.upsertCheckins(checkin);
+
+      const previewUrl = checkin.annotatedPhotoUrl || checkin.rawPhotoUrl;
+      showToast("已更新菜品标签并重新生成带标成图 ✓", previewUrl
+        ? {
+            actionLabel: "查看成图",
+            onAction: () => openPhotoLightbox(previewUrl, `${checkin.itemName} · ${checkin.eatenAt}`, `${checkin.itemName}-${checkin.eatenAt}.jpg`)
+          }
+        : {});
+    } finally {
+      state.reedit.saving = false;
+      dom.tagEditSaveBtn.disabled = false;
+      dom.tagEditSaveBtn.textContent = origText;
+    }
+  }
+
+  function handleDeleteCheckin(checkinId) {
+    const idx = store.checkins.findIndex((c) => c.id === checkinId);
+    if (idx === -1) return;
+    const [removed] = store.checkins.splice(idx, 1);
+    saveStore(store);
+    renderAll();
+    CloudSync.deleteCheckinById(checkinId);
+
+    showToast(`已删除「${removed.itemName}」的一条打卡记录`, {
+      actionLabel: "撤销",
+      onAction: () => {
+        removed.updatedAt = Date.now();
+        store.checkins.splice(Math.min(idx, store.checkins.length), 0, removed);
+        saveStore(store);
+        renderAll();
+        CloudSync.upsertCheckins(removed);
+        showToast("已恢复该打卡记录 ✓");
+      }
+    });
   }
 
   function getDefaultEditorEntryType() {
@@ -2539,6 +3747,7 @@
     dom.fieldNameError.classList.add("is-hidden");
     setImportStatus("");
     state.editor.autoCheckInOnSave = false;
+    state.editor.pendingCheckIn = null;
     if (dom.importRawInput) dom.importRawInput.value = "";
     if (dom.editorPhotoStatus) dom.editorPhotoStatus.textContent = "";
 
@@ -2684,6 +3893,7 @@
     }
 
     const shouldAutoCheckIn = Boolean(state.editor.autoCheckInOnSave);
+    const pendingCheckIn = state.editor.pendingCheckIn;
     const todayStr = getLocalDateStr(0);
 
     // 菜品/水果新建支持一次批量添入多个（顿号/逗号/空格分隔）
@@ -2711,8 +3921,16 @@
         store.items.unshift(createdItems[i]);
       }
 
+      let createdRecord = null;
       if (shouldAutoCheckIn && createdItems[0]) {
         store.todayDecision = { date: todayStr, id: createdItems[0].id, name: createdItems[0].name };
+        createdRecord = createCheckinRecord(createdItems[0], pendingCheckIn || {
+          eatenAt: todayStr,
+          rawPhotoUrl: photoUrl,
+          annotatedPhotoUrl: photoUrl,
+          dishTags: createdItems.map((it, i) => ({ label: it.name, x: 30 + ((i * 22) % 44), y: 46 })),
+          note: basePayload.note
+        });
       }
 
       saveStore(store);
@@ -2721,7 +3939,16 @@
       CloudSync.upsertItems(createdItems);
       if (shouldAutoCheckIn) {
         CloudSync.saveTodayDecision(store.todayDecision);
-        showToast(`已添入 ${createdItems.length} 项到「${basePayload.cuisine}」并完成今日打卡 🎉`);
+        const previewUrl = createdRecord && (createdRecord.annotatedPhotoUrl || createdRecord.rawPhotoUrl);
+        showToast(
+          `已添入 ${createdItems.length} 项到「${basePayload.cuisine}」并留档带标打卡图 🎉`,
+          previewUrl
+            ? {
+                actionLabel: "查看成图",
+                onAction: () => openPhotoLightbox(previewUrl, `${createdItems[0].name} · ${todayStr}`, `${createdItems[0].name}-${todayStr}.jpg`)
+              }
+            : {}
+        );
       } else if (createdItems.length > 1) {
         showToast(`已批量添入 ${createdItems.length} 项到「${basePayload.cuisine}」清单 ✨`);
       } else {
@@ -2740,8 +3967,16 @@
       createdAt: now
     };
     store.items.unshift(newItem);
+    let createdRecord = null;
     if (shouldAutoCheckIn) {
       store.todayDecision = { date: todayStr, id: newItem.id, name: newItem.name };
+      createdRecord = createCheckinRecord(newItem, pendingCheckIn || {
+        eatenAt: todayStr,
+        rawPhotoUrl: photoUrl,
+        annotatedPhotoUrl: photoUrl,
+        dishTags: [],
+        note: basePayload.note
+      });
     }
     saveStore(store);
     closeEditorModal();
@@ -2749,7 +3984,16 @@
     CloudSync.upsertItems(newItem);
     if (shouldAutoCheckIn) {
       CloudSync.saveTodayDecision(store.todayDecision);
-      showToast(`已收藏并完成今日打卡「${newItem.name}」🎉`);
+      const previewUrl = createdRecord && (createdRecord.annotatedPhotoUrl || createdRecord.rawPhotoUrl);
+      showToast(
+        `已收藏并完成今日打卡「${newItem.name}」🎉`,
+        previewUrl
+          ? {
+              actionLabel: "查看成图",
+              onAction: () => openPhotoLightbox(previewUrl, `${newItem.name} · ${todayStr}`, `${newItem.name}-${todayStr}.jpg`)
+            }
+          : {}
+      );
     } else {
       showToast(`已收藏「${newItem.name}」✨`);
     }
@@ -2762,6 +4006,10 @@
     const index = store.items.findIndex((i) => i.id === id);
     if (index === -1) return;
     const [removed] = store.items.splice(index, 1);
+    const removedCheckins = store.checkins.filter((c) => c.foodItemId === id);
+    if (removedCheckins.length > 0) {
+      store.checkins = store.checkins.filter((c) => c.foodItemId !== id);
+    }
 
     if (state.picker.resultId === id) {
       state.picker.resultId = null;
@@ -2776,9 +4024,17 @@
       onAction: () => {
         removed.updatedAt = Date.now();
         store.items.splice(Math.min(index, store.items.length), 0, removed);
+        if (removedCheckins.length > 0) {
+          store.checkins.push(...removedCheckins);
+          store.checkins.sort((a, b) => b.createdAt - a.createdAt);
+        }
         saveStore(store);
         renderAll();
-        CloudSync.upsertItems(removed);
+        CloudSync.upsertItems(removed).then(() => {
+          if (removedCheckins.length > 0) {
+            CloudSync.upsertCheckins(removedCheckins);
+          }
+        });
         showToast(`已恢复「${removed.name}」`);
       }
     });
@@ -2826,7 +4082,8 @@
     const total = store.items.length;
     const shops = store.items.filter((i) => i.entryType !== "dish").length;
     const dishes = total - shops;
-    dom.backupStatsText.textContent = `共享食单共保存 ${total} 条记录（好店 ${shops} 家，菜品与水果 ${dishes} 项）。改动自动实时同步给所有人，断网时保留本地缓存。`;
+    const checkinTotal = store.checkins.length;
+    dom.backupStatsText.textContent = `共享食单共保存 ${total} 条收藏（好店 ${shops} 家，菜品与水果 ${dishes} 项）及 ${checkinTotal} 条打卡记录。改动自动实时同步给所有人，断网时保留本地缓存。`;
   }
 
   function openBackupModal() {
@@ -2845,9 +4102,10 @@
   function exportBackupJson() {
     const payload = {
       app: "food-guide",
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
-      items: store.items
+      items: store.items,
+      checkins: store.checkins
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -2858,7 +4116,7 @@
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast(`已导出 ${store.items.length} 条美食记录`);
+    showToast(`已导出 ${store.items.length} 条美食与 ${store.checkins.length} 条打卡记录`);
   }
 
   function handleImportFile(event) {
@@ -2877,6 +4135,9 @@
           throw new Error("格式不匹配");
         }
         const cleaned = rawList.map(sanitizeItem).filter(Boolean);
+        const cleanedCheckins = Array.isArray(parsed.checkins)
+          ? parsed.checkins.map(sanitizeCheckin).filter(Boolean)
+          : [];
         if (cleaned.length === 0) {
           showToast("文件中没有可导入的有效美食记录");
           return;
@@ -2884,13 +4145,18 @@
 
         if (mode === "replace") {
           store.items = cleaned;
+          if (cleanedCheckins.length > 0) {
+            store.checkins = cleanedCheckins;
+          }
           state.picker.resultId = null;
           state.picker.sessionSeenIds.clear();
           saveStore(store);
           renderAll();
           updateBackupStats();
           closeBackupModal();
-          CloudSync.replaceAllItems(cleaned);
+          CloudSync.replaceAllItems(cleaned).then(() => {
+            if (cleanedCheckins.length > 0) CloudSync.upsertCheckins(cleanedCheckins);
+          });
           showToast(`已全量覆盖导入 ${cleaned.length} 家美食并同步至云端`);
         } else {
           const map = new Map(store.items.map((item) => [item.id, item]));
@@ -2905,11 +4171,20 @@
             map.set(item.id, item);
           });
           store.items = Array.from(map.values());
+
+          if (cleanedCheckins.length > 0) {
+            const cMap = new Map(store.checkins.map((c) => [c.id, c]));
+            cleanedCheckins.forEach((c) => cMap.set(c.id, c));
+            store.checkins = Array.from(cMap.values()).sort((a, b) => b.createdAt - a.createdAt);
+          }
+
           saveStore(store);
           renderAll();
           updateBackupStats();
           closeBackupModal();
-          CloudSync.upsertItems(cleaned);
+          CloudSync.upsertItems(cleaned).then(() => {
+            if (cleanedCheckins.length > 0) CloudSync.upsertCheckins(cleanedCheckins);
+          });
           showToast(`合并完成并同步云端：新增 ${added} 家，更新 ${updated} 家`);
         }
       } catch (err) {
@@ -2925,15 +4200,25 @@
      13. 视图切换与全量渲染入口
      ======================================================================== */
   function switchView(viewName) {
-    if (viewName !== "picker" && viewName !== "library") return;
+    if (viewName !== "picker" && viewName !== "library" && viewName !== "checkins") return;
     cancelSlotRoll();
     state.activeView = viewName;
 
     const isPicker = viewName === "picker";
+    const isLibrary = viewName === "library";
+    const isCheckins = viewName === "checkins";
+
     dom.viewPicker.hidden = !isPicker;
     dom.viewPicker.classList.toggle("is-active", isPicker);
-    dom.viewLibrary.hidden = isPicker;
-    dom.viewLibrary.classList.toggle("is-active", !isPicker);
+    dom.viewLibrary.hidden = !isLibrary;
+    dom.viewLibrary.classList.toggle("is-active", isLibrary);
+    if (dom.viewCheckins) {
+      dom.viewCheckins.hidden = !isCheckins;
+      dom.viewCheckins.classList.toggle("is-active", isCheckins);
+    }
+    if (dom.openEditorFab) {
+      dom.openEditorFab.classList.toggle("is-hidden", isCheckins);
+    }
 
     dom.navButtons.forEach((btn) => {
       const active = btn.dataset.view === viewName;
@@ -3007,9 +4292,12 @@
     const total = store.items.length;
     const shopCount = store.items.filter((i) => i.entryType !== "dish").length;
     const dishCount = total - shopCount;
+    const checkinsCount = store.checkins.length;
 
     dom.desktopLibraryCount.textContent = String(total);
     dom.mobileLibraryCount.textContent = String(total);
+    if (dom.desktopCheckinsCount) dom.desktopCheckinsCount.textContent = String(checkinsCount);
+    if (dom.mobileCheckinsCount) dom.mobileCheckinsCount.textContent = String(checkinsCount);
     if (dom.libShopCount) dom.libShopCount.textContent = String(shopCount);
     if (dom.libDishCount) dom.libDishCount.textContent = String(dishCount);
 
@@ -3024,6 +4312,7 @@
     renderPickerFilterControls();
     renderSlotStage();
     renderLibrary();
+    renderCheckins();
   }
 
   /* ========================================================================
@@ -3268,7 +4557,135 @@
         if (e.target === dom.cameraModal) closeCameraModal();
         const checkBtn = e.target.closest("[data-camera-checkin]");
         if (checkBtn) {
-          handleCameraCheckInWithPhoto(checkBtn.dataset.cameraCheckin);
+          handleCameraCheckInWithPhoto(checkBtn.dataset.cameraCheckin, checkBtn);
+        }
+      });
+    }
+    if (dom.cameraAddTagBtn) {
+      dom.cameraAddTagBtn.addEventListener("click", () => {
+        cameraTagEditor.addTag(null, null, "");
+      });
+    }
+    if (dom.cameraPreviewExportBtn) {
+      dom.cameraPreviewExportBtn.addEventListener("click", async () => {
+        if (!state.camera.rawDataUrl) return;
+        const orig = dom.cameraPreviewExportBtn.textContent;
+        dom.cameraPreviewExportBtn.disabled = true;
+        dom.cameraPreviewExportBtn.textContent = "生成中…";
+        try {
+          const tags = cameraTagEditor.getCleanTags();
+          const title = (state.camera.aiResult && state.camera.aiResult.suggestedName) || (tags[0] && tags[0].label) || "美食打卡";
+          const todayStr = getLocalDateStr(0);
+          const rendered = await renderTaggedPhotoBlob(state.camera.rawDataUrl, tags, { title, dateStr: todayStr });
+          openPhotoLightbox(rendered.dataUrl, `${title} · 带标预览（关闭后可继续修改标签文字）`, `${title}-${todayStr}.jpg`);
+        } catch (err) {
+          showToast(err.message || "生成预览图失败");
+        } finally {
+          dom.cameraPreviewExportBtn.disabled = false;
+          dom.cameraPreviewExportBtn.textContent = orig;
+        }
+      });
+    }
+
+    // 视图三：打卡记录相册交互
+    if (dom.checkinsNewPhotoBtn) {
+      dom.checkinsNewPhotoBtn.addEventListener("click", openCameraModal);
+    }
+    if (dom.checkinsClearItemFilter) {
+      dom.checkinsClearItemFilter.addEventListener("click", () => {
+        state.checkins.itemId = null;
+        renderCheckins();
+      });
+    }
+    if (dom.checkinsSearchInput) {
+      dom.checkinsSearchInput.addEventListener("input", (e) => {
+        state.checkins.query = e.target.value;
+        renderCheckins();
+      });
+    }
+    if (dom.checkinsSearchClear) {
+      dom.checkinsSearchClear.addEventListener("click", () => {
+        state.checkins.query = "";
+        dom.checkinsSearchInput.value = "";
+        renderCheckins();
+        dom.checkinsSearchInput.focus();
+      });
+    }
+    if (dom.checkinsFilterTabs) {
+      dom.checkinsFilterTabs.addEventListener("click", (e) => {
+        const tab = e.target.closest("[data-checkins-filter]");
+        if (!tab) return;
+        state.checkins.filter = tab.dataset.checkinsFilter || "all";
+        renderCheckins();
+      });
+    }
+    if (dom.checkinsGrid) {
+      dom.checkinsGrid.addEventListener("click", (e) => {
+        const reeditBtn = e.target.closest("[data-checkin-reedit]");
+        if (reeditBtn) {
+          openTagReeditModal(reeditBtn.dataset.checkinReedit);
+          return;
+        }
+        const dlBtn = e.target.closest("[data-checkin-download]");
+        if (dlBtn) {
+          const target = store.checkins.find((c) => c.id === dlBtn.dataset.checkinDownload);
+          if (target) {
+            const url = target.annotatedPhotoUrl || target.rawPhotoUrl;
+            downloadImageUrl(url, `${target.itemName}-${target.eatenAt}.jpg`);
+          }
+          return;
+        }
+        const delBtn = e.target.closest("[data-checkin-delete]");
+        if (delBtn) {
+          handleDeleteCheckin(delBtn.dataset.checkinDelete);
+          return;
+        }
+        if (e.target.closest("#checkins-reset-filter-btn")) {
+          state.checkins.query = "";
+          state.checkins.filter = "all";
+          state.checkins.itemId = null;
+          if (dom.checkinsSearchInput) dom.checkinsSearchInput.value = "";
+          renderCheckins();
+          return;
+        }
+        if (e.target.closest("#checkins-empty-camera-btn")) {
+          openCameraModal();
+        }
+      });
+    }
+
+    // 历史打卡图上标签再编辑弹窗交互
+    if (dom.tagEditCloseBtn) dom.tagEditCloseBtn.addEventListener("click", closeTagReeditModal);
+    if (dom.tagEditCancelBtn) dom.tagEditCancelBtn.addEventListener("click", closeTagReeditModal);
+    if (dom.tagEditSaveBtn) dom.tagEditSaveBtn.addEventListener("click", saveTagReeditModal);
+    if (dom.tagEditModal) {
+      dom.tagEditModal.addEventListener("click", (e) => {
+        if (e.target === dom.tagEditModal) closeTagReeditModal();
+      });
+    }
+    if (dom.reeditAddTagBtn) {
+      dom.reeditAddTagBtn.addEventListener("click", () => {
+        reeditTagEditor.addTag(null, null, "");
+      });
+    }
+    if (dom.reeditPreviewExportBtn) {
+      dom.reeditPreviewExportBtn.addEventListener("click", async () => {
+        if (!state.reedit.rawPhotoUrl) return;
+        const checkin = store.checkins.find((c) => c.id === state.reedit.checkinId);
+        const orig = dom.reeditPreviewExportBtn.textContent;
+        dom.reeditPreviewExportBtn.disabled = true;
+        dom.reeditPreviewExportBtn.textContent = "生成中…";
+        try {
+          const tags = reeditTagEditor.getCleanTags();
+          const title = checkin ? checkin.itemName : "美食打卡";
+          const dateStr = checkin ? checkin.eatenAt : getLocalDateStr(0);
+          const rendered = await renderTaggedPhotoBlob(state.reedit.rawPhotoUrl, tags, { title, dateStr });
+          openPhotoLightbox(rendered.dataUrl, `${title} · 修改后成图预览`, `${title}-${dateStr}.jpg`);
+        } catch (err) {
+          showToast(err.message || "生成预览图失败");
+        } finally {
+          dom.reeditPreviewExportBtn.disabled = false;
+          dom.reeditPreviewExportBtn.textContent = orig;
         }
       });
     }
@@ -3318,15 +4735,31 @@
         if (dom.editorPhotoStatus) dom.editorPhotoStatus.textContent = "";
       });
     }
-    // 卡片与抽签结果图片点击放大灯箱
+    // 卡片与抽签结果图片点击放大灯箱 + 查看指定食单打卡记录
     document.addEventListener("click", (e) => {
       const zoomBtn = e.target.closest("[data-zoom-photo]");
       if (zoomBtn) {
-        openPhotoLightbox(zoomBtn.dataset.zoomPhoto, zoomBtn.dataset.zoomCaption || "");
+        openPhotoLightbox(
+          zoomBtn.dataset.zoomPhoto,
+          zoomBtn.dataset.zoomCaption || "",
+          zoomBtn.dataset.zoomFilename || "shidan-food.jpg"
+        );
+        return;
+      }
+      const viewCheckinsBtn = e.target.closest("[data-view-checkins]");
+      if (viewCheckinsBtn) {
+        openCheckinsForItem(viewCheckinsBtn.dataset.viewCheckins);
       }
     });
     if (dom.lightboxCloseBtn) {
       dom.lightboxCloseBtn.addEventListener("click", closePhotoLightbox);
+    }
+    if (dom.lightboxDownloadBtn) {
+      dom.lightboxDownloadBtn.addEventListener("click", () => {
+        if (state.lightbox.url) {
+          downloadImageUrl(state.lightbox.url, state.lightbox.filename);
+        }
+      });
     }
     if (dom.photoLightbox) {
       dom.photoLightbox.addEventListener("click", (e) => {
@@ -3468,6 +4901,7 @@
         return;
       }
       if (dom.cameraModal && !dom.cameraModal.hidden) closeCameraModal();
+      if (dom.tagEditModal && !dom.tagEditModal.hidden) closeTagReeditModal();
       if (!dom.editorModal.hidden) closeEditorModal();
       if (!dom.backupModal.hidden) closeBackupModal();
     });
