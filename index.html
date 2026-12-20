@@ -12,7 +12,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon-180.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
-  <link rel="stylesheet" href="styles.css?v=9" />
+  <link rel="stylesheet" href="styles.css?v=10" />
 </head>
 <body>
   <div class="app-shell">
@@ -74,13 +74,12 @@
             </svg>
             <span class="btn-label-desktop">链接导入</span>
           </button>
-          <button type="button" class="icon-text-btn" id="open-backup-btn" aria-label="数据管理与备份">
+          <button type="button" class="icon-text-btn" id="open-backup-btn" title="设置" aria-label="设置">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-              <polyline points="7 10 12 15 17 10" />
-              <line x1="12" y1="15" x2="12" y2="3" />
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
             </svg>
-            <span class="btn-label-desktop">数据备份</span>
+            <span class="btn-label-desktop">设置</span>
           </button>
         </div>
       </div>
@@ -554,12 +553,12 @@
     </div>
   </div>
 
-  <!-- ==================== 数据备份与管理弹窗 ==================== -->
+  <!-- ==================== 设置弹窗 ==================== -->
   <div class="modal-backdrop" id="backup-modal" hidden aria-hidden="true">
     <div class="modal-sheet modal-sheet-compact" role="dialog" aria-modal="true" aria-labelledby="backup-modal-title">
       <div class="sheet-handle" aria-hidden="true"></div>
       <div class="sheet-header">
-        <h3 id="backup-modal-title" class="sheet-title">本地数据管理</h3>
+        <h3 id="backup-modal-title" class="sheet-title">设置</h3>
         <button type="button" class="icon-close-btn" id="backup-close-btn" aria-label="关闭窗口">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <line x1="18" y1="6" x2="6" y2="18" />
@@ -569,6 +568,15 @@
       </div>
 
       <div class="sheet-body backup-body">
+        <!-- 检查应用更新（置顶，方便 iPhone 全屏 PWA 手动拉取新版） -->
+        <div class="backup-card">
+          <div class="backup-card-info">
+            <h4>应用版本更新</h4>
+            <p>当前版本：v1.10（全自动时令识季 + 拍照图上打标 + 打卡相册 + 双模式共享）。若界面未更新可一键强制刷新。</p>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="force-refresh-btn">强制刷新</button>
+        </div>
+
         <p class="backup-summary" id="backup-stats-text">所有数据仅保存在当前浏览器的本地存储（localStorage）中。</p>
 
         <!-- 导出备份 -->
@@ -577,7 +585,7 @@
             <h4>导出 JSON 备份</h4>
             <p>下载完整食单到本地，方便换设备或长期存档。</p>
           </div>
-          <button type="button" class="btn btn-primary btn-sm" id="export-json-btn">导出文件</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="export-json-btn">导出文件</button>
         </div>
 
         <!-- 导入备份 -->
@@ -605,8 +613,8 @@
           </div>
         </div>
 
-        <!-- iPhone 快捷指令分享入口提示 -->
-        <div class="backup-card">
+        <!-- iPhone 快捷指令分享入口提示（默认隐藏） -->
+        <div class="backup-card is-hidden" hidden>
           <div class="backup-card-info">
             <h4>iPhone「快捷指令」一键导入</h4>
             <p>配合快捷指令打开 <code>?import=剪贴板</code>，可在小红书/美团/高德分享菜单直达导入。</p>
@@ -614,17 +622,8 @@
           <button type="button" class="btn btn-subtle btn-sm" id="copy-shortcut-url-btn">复制入口链接</button>
         </div>
 
-        <!-- 检查应用更新（方便 iPhone 全屏 PWA 手动拉取新版） -->
-        <div class="backup-card">
-          <div class="backup-card-info">
-            <h4>应用版本更新</h4>
-            <p>当前版本：v1.9（全自动时令识季 + 四季应季水果/菜品推荐 + 拍照图上打标 + 双模式共享）。若界面未更新可一键强制刷新。</p>
-          </div>
-          <button type="button" class="btn btn-subtle btn-sm" id="force-refresh-btn">强制刷新</button>
-        </div>
-
-        <!-- 示例数据操作 -->
-        <div class="backup-card">
+        <!-- 示例数据操作（默认隐藏） -->
+        <div class="backup-card is-hidden" hidden>
           <div class="backup-card-info">
             <h4>内置示例数据</h4>
             <p>清理示例不会影响你手动新增的收藏记录。</p>
@@ -795,6 +794,6 @@
 
   <!-- Supabase 官方客户端（用于秒级实时同步，不可用时自动回退原生 fetch） -->
   <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
-  <script defer src="app.js?v=9"></script>
+  <script defer src="app.js?v=10"></script>
 </body>
 </html>
