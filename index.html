@@ -12,7 +12,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon-180.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
-  <link rel="stylesheet" href="styles.css?v=8" />
+  <link rel="stylesheet" href="styles.css?v=9" />
 </head>
 <body>
   <div class="app-shell">
@@ -460,9 +460,12 @@
           <div class="chip-wrap" id="field-scenes-wrap" role="group" aria-label="选择适用场景"></div>
         </div>
 
-        <!-- 应季时令标签（选填，不选表示四季皆宜） -->
+        <!-- 应季时令标签（支持按名称自动识别，不选表示四季皆宜） -->
         <div class="form-group">
-          <span class="form-label">应季时令 <span class="label-note">选填，不选表示四季皆宜</span></span>
+          <span class="form-label">
+            <span>应季时令</span>
+            <span class="label-note" id="field-seasons-hint">输入名称自动识别，留空则四季皆宜</span>
+          </span>
           <div class="chip-wrap" id="field-seasons-wrap" role="group" aria-label="选择应季季节"></div>
         </div>
 
@@ -615,7 +618,7 @@
         <div class="backup-card">
           <div class="backup-card-info">
             <h4>应用版本更新</h4>
-            <p>当前版本：v1.8（四季时令应季水果/菜品推荐 + 拍照图上打标 + 双模式共享）。若界面未更新可一键强制刷新。</p>
+            <p>当前版本：v1.9（全自动时令识季 + 四季应季水果/菜品推荐 + 拍照图上打标 + 双模式共享）。若界面未更新可一键强制刷新。</p>
           </div>
           <button type="button" class="btn btn-subtle btn-sm" id="force-refresh-btn">强制刷新</button>
         </div>
@@ -792,6 +795,6 @@
 
   <!-- Supabase 官方客户端（用于秒级实时同步，不可用时自动回退原生 fetch） -->
   <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
-  <script defer src="app.js?v=8"></script>
+  <script defer src="app.js?v=9"></script>
 </body>
 </html>

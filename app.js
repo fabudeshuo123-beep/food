@@ -102,6 +102,63 @@
     return list.length > 0 && list.includes(seasonKey);
   }
 
+  /** 内置中国常见时令水果、海鲜菜品与餐饮关键词规则（毫秒级本地自动识季，未命中则视为四季皆宜） */
+  const SEASONAL_KEYWORD_RULES = [
+    // 水果：春季与春夏
+    { re: /(枇杷|桑葚|桑椹|青梅|羊角蜜|白玉枇杷)/i, seasons: ["春"] },
+    { re: /(草莓|丹东草莓|奶油草莓|红颜草莓|白草莓|圣女果|小番茄)/i, seasons: ["冬", "春"] },
+    { re: /(蓝莓|樱桃|美早樱桃|杨梅|东魁杨梅|芒果|台农|贵妃芒|菠萝|凤梨|金钻凤梨|莲雾|山竹|释迦|番荔枝)/i, seasons: ["春", "夏"] },
+    // 水果：盛夏
+    { re: /(西瓜|麒麟瓜|8424|特小凤|水蜜桃|油桃|黄桃|蟠桃|鹰嘴桃|脆桃|桃子|李子|蜂糖李|脆李|三华李|杏子|杏|荔枝|妃子笑|桂味|糯米糍|龙眼|桂圆|榴莲|金枕|猫山王|椰子|椰青|火龙果|百香果|哈密瓜|甜瓜|香瓜)/i, seasons: ["夏"] },
+    // 水果：夏秋
+    { re: /(葡萄|阳光玫瑰|巨峰|夏黑|提子|青提|红提|蜜瓜|网纹瓜|杨桃|无花果|枣子|青枣)/i, seasons: ["夏", "秋"] },
+    // 水果：金秋
+    { re: /(石榴|软籽石榴|柿子|脆柿|火晶柿子|秋月梨|雪梨|香梨|库尔勒香梨|皇冠梨|梨子|猕猴桃|奇异果|冬枣|鲜枣|山楂|冰糖心|苹果|西梅|海棠果)/i, seasons: ["秋"] },
+    // 水果：秋冬
+    { re: /(橘子|桔子|蜜橘|南丰蜜桔|柚子|红心柚|文旦|沙田柚|橙子|脐橙|赣南脐橙|爱媛|果冻橙|冰糖橙|芭乐|番石榴|红心芭乐|马蹄|荸荠|雪莲果)/i, seasons: ["秋", "冬"] },
+    // 水果：冬季与冬春
+    { re: /(车厘子|甘蔗|黑皮甘蔗|砂糖橘|沙糖桔|冻梨|红美人)/i, seasons: ["冬"] },
+    { re: /(沃柑|耙耙柑|粑粑柑|春见|丑橘|不知火|柑橘|芦柑|柑)/i, seasons: ["冬", "春"] },
+
+    // 时令菜品与海鲜：春季
+    { re: /(春笋|油焖笋|腌笃鲜|香椿|荠菜|马兰头|青团|蚕豆|河蚌|刀鱼|明前螺)/i, seasons: ["春"] },
+    // 时令菜品与甜品：盛夏
+    { re: /(小龙虾|冷面|凉面|凉皮|擀面皮|冰粉|清补凉|烧仙草|绵绵冰|刨冰|炒冰|冰沙|雪冰|绿豆汤|绿豆沙|酸梅汤|杨枝甘露|椰奶冻|拍黄瓜|捞汁海鲜|捞汁小海鲜|生腌|醉蟹钳|冰豆花|冰汤圆)/i, seasons: ["夏"] },
+    { re: /(麻酱拌面|泡菜|糖水|仙草)/i, seasons: ["春", "夏"] },
+    // 时令菜品与夜宵：夏秋
+    { re: /(罗氏虾|酒酿罗氏虾|辣炒花螺|花螺|炭火烧烤|烧烤|大排档|撸串|烤串|毛豆|水煮花生)/i, seasons: ["夏", "秋"] },
+    // 时令菜品：秋季
+    { re: /(大闸蟹|梭子蟹|膏蟹|青蟹|花蟹|螃蟹|蟹粉|蟹黄|桂花糕|糖炒栗子|板栗|栗子鸡|板栗烧鸡|莲藕|排骨藕汤|菱角|鸡头米|芡实)/i, seasons: ["秋"] },
+    // 时令菜品与暖锅好店：秋冬
+    { re: /(桑拿鸡|汽锅鸡)/i, seasons: ["春", "秋", "冬"] },
+    { re: /(火锅|涮肉|铜锅|潮汕牛肉|寿喜烧|打边炉|羊蝎子|羊肉汤|羊肉锅|烤全羊|烤红薯|烤地瓜|糖葫芦|冰糖葫芦|腊肉|腊肠|腊味|煲仔饭|地锅鸡|甲鱼|臭鳜鱼|干锅|麻辣烫|关东煮|猪肚鸡|椰子鸡|花胶鸡|瓦罐汤|馄饨|云吞|抄手|瘦肉丸|汤圆|姜撞奶|热红酒|炖汤|煲汤|砂锅粥|暖锅)/i, seasons: ["秋", "冬"] }
+  ];
+
+  /** 按名称/菜品/文案自动推断应季季节（有序去重，未命中返回 [] 代表四季皆宜） */
+  function inferSeasonsFromText(rawText, entryType = "shop", cuisine = "") {
+    const text = String(rawText || "").trim();
+    if (!text) return [];
+    const matched = new Set();
+    for (const rule of SEASONAL_KEYWORD_RULES) {
+      if (rule.re.test(text)) {
+        rule.seasons.forEach((s) => matched.add(s));
+      }
+    }
+    // 保持 春 -> 夏 -> 秋 -> 冬 规范顺序
+    return VALID_SEASON_KEYS.filter((k) => matched.has(k));
+  }
+
+  /** 将季节数组格式化为简短易读文案（如「❄️冬」「☀️夏/🍂秋」） */
+  function formatSeasonsShort(seasons) {
+    if (!Array.isArray(seasons) || seasons.length === 0) return "";
+    return seasons
+      .map((k) => {
+        const meta = SEASON_META_MAP[k];
+        return meta ? `${meta.icon}${k}` : k;
+      })
+      .join("/");
+  }
+
   /** 渲染卡片或清单上的时令徽章（当季绿色 / 非当季柔和灰） */
   function renderSeasonBadgeHtml(item, seasonKey = getCurrentSeasonKey()) {
     const list = Array.isArray(item && item.seasons) ? item.seasons : [];
@@ -587,6 +644,7 @@
       cuisine: SHOP_CUISINES[0].name,
       scenes: new Set(),
       seasons: new Set(),
+      seasonsTouchedByUser: false,
       autoCheckInOnSave: false,
       pendingCheckIn: null // 从拍照打标流程带入的新建打卡元数据
     },
@@ -701,6 +759,7 @@
     fieldCuisineGrid: document.getElementById("field-cuisine-grid"),
     fieldScenesWrap: document.getElementById("field-scenes-wrap"),
     fieldSeasonsWrap: document.getElementById("field-seasons-wrap"),
+    fieldSeasonsHint: document.getElementById("field-seasons-hint"),
     fieldBudget: document.getElementById("field-budget"),
     fieldLocation: document.getElementById("field-location"),
     fieldDishes: document.getElementById("field-dishes"),
@@ -2383,9 +2442,79 @@
       return;
     }
     dom.fieldBatchPreview.classList.remove("is-hidden");
+    const manualSeasons = state.editor.seasonsTouchedByUser ? Array.from(state.editor.seasons) : null;
     dom.fieldBatchPreview.innerHTML =
       `<span class="dishes-label">将批量添 ${names.length} 项</span>` +
-      names.map((n) => `<span class="dish-pill">${escapeHtml(n)}</span>`).join("");
+      names
+        .map((n) => {
+          const itemSeasons = manualSeasons !== null ? manualSeasons : inferSeasonsFromText(n, "dish", state.editor.cuisine);
+          const tag = itemSeasons.length > 0 ? `<span class="dish-pill-season">${formatSeasonsShort(itemSeasons)}</span>` : "";
+          return `<span class="dish-pill">${escapeHtml(n)}${tag}</span>`;
+        })
+        .join("");
+  }
+
+  /** 根据表单当前输入自动推断并更新应季时令（仅在用户尚未手动点选季节时生效） */
+  function autoSyncEditorSeasonsFromInputs() {
+    if (state.editor.mode !== "create" || state.editor.seasonsTouchedByUser) {
+      renderEditorSeasonsHint();
+      return;
+    }
+
+    const rawName = (dom.fieldName ? dom.fieldName.value : "").trim();
+    const isBatchDish = state.editor.entryType === "dish" && parseBatchNamesInput(rawName).length > 1;
+
+    if (isBatchDish) {
+      // 批量添加时逐条分别识别，胶囊区清空表示“按名称逐项自动识季”
+      state.editor.seasons = new Set();
+      renderEditorSeasons();
+      return;
+    }
+
+    const searchParts = [rawName];
+    if (state.editor.entryType !== "dish") {
+      if (dom.fieldDishes) searchParts.push(dom.fieldDishes.value);
+      if (dom.fieldNote) searchParts.push(dom.fieldNote.value);
+    }
+
+    const inferred = inferSeasonsFromText(searchParts.join(" "), state.editor.entryType, state.editor.cuisine);
+    state.editor.seasons = new Set(inferred);
+    renderEditorSeasons();
+  }
+
+  function renderEditorSeasonsHint() {
+    if (!dom.fieldSeasonsHint) return;
+    dom.fieldSeasonsHint.classList.remove("season-auto-hint");
+
+    const rawName = (dom.fieldName ? dom.fieldName.value : "").trim();
+    const isBatchDish = state.editor.mode === "create" && state.editor.entryType === "dish" && parseBatchNamesInput(rawName).length > 1;
+
+    if (state.editor.seasonsTouchedByUser) {
+      const selected = Array.from(state.editor.seasons);
+      dom.fieldSeasonsHint.textContent = selected.length > 0 ? `已手动设为：${selected.join("/")}季` : "已手动设为：四季皆宜";
+      return;
+    }
+
+    if (isBatchDish) {
+      dom.fieldSeasonsHint.textContent = "✨ 批量模式：保存时将按每项名称自动识季（手点下方可统一覆盖）";
+      dom.fieldSeasonsHint.classList.add("season-auto-hint");
+      return;
+    }
+
+    if (state.editor.mode === "create") {
+      const selected = Array.from(state.editor.seasons);
+      if (selected.length > 0) {
+        dom.fieldSeasonsHint.textContent = `✨ 已自动识别：${selected.join("/")}季（可点选微调）`;
+        dom.fieldSeasonsHint.classList.add("season-auto-hint");
+      } else if (rawName) {
+        dom.fieldSeasonsHint.textContent = "自动判定：四季皆宜（如属时令可手动点选）";
+      } else {
+        dom.fieldSeasonsHint.textContent = "输入名称自动识季，留空则四季皆宜";
+      }
+      return;
+    }
+
+    dom.fieldSeasonsHint.textContent = "选填，不选表示四季皆宜";
   }
 
   function applyEditorEntryTypeUI() {
@@ -2487,6 +2616,7 @@
       const active = state.editor.seasons.has(s.key) ? "is-active" : "";
       return `<button type="button" class="chip-btn ${active}" data-editor-season="${s.key}" aria-pressed="${state.editor.seasons.has(s.key)}">${s.icon} ${s.label}（${s.months}）</button>`;
     }).join("");
+    renderEditorSeasonsHint();
   }
 
   function renderEditorStars() {
@@ -2643,6 +2773,16 @@
     dom.fieldNote.value = d.note || "";
     dom.fieldSourceUrl.value = d.sourceUrl || "";
     dom.fieldSourcePlatform.value = d.sourcePlatform || "";
+
+    const inferredSeasons = Array.isArray(d.seasons) && d.seasons.length
+      ? d.seasons.filter((s) => VALID_SEASON_KEYS.includes(s))
+      : inferSeasonsFromText(
+          [d.name || "", ...(Array.isArray(d.dishes) ? d.dishes : []), d.note || ""].join(" "),
+          "shop",
+          state.editor.cuisine
+        );
+    state.editor.seasons = new Set(inferredSeasons);
+    state.editor.seasonsTouchedByUser = false;
 
     applyEditorEntryTypeUI();
     renderEditorStatusButtons();
@@ -3565,10 +3705,23 @@
       );
       dom.fieldNote.value = (ai && ai.note) || "";
 
+      const aiSeasons =
+        ai && Array.isArray(ai.seasons)
+          ? ai.seasons.filter((s) => VALID_SEASON_KEYS.includes(s))
+          : [];
+      const fallbackSeasons = inferSeasonsFromText(
+        [dom.fieldName.value, dom.fieldDishes.value, dom.fieldNote.value].join(" "),
+        entryType,
+        state.editor.cuisine
+      );
+      state.editor.seasons = new Set(aiSeasons.length > 0 ? aiSeasons : fallbackSeasons);
+      state.editor.seasonsTouchedByUser = false;
+
       applyEditorEntryTypeUI();
       renderEditorStatusButtons();
       renderEditorStars();
       renderEditorScenes();
+      renderEditorSeasons();
       renderDishesPreview();
     } finally {
       state.camera.saving = false;
@@ -4013,6 +4166,7 @@
       state.editor.cuisine = itemToEdit.cuisine || (state.editor.entryType === "dish" ? DISH_CATEGORIES[0].name : SHOP_CUISINES[0].name);
       state.editor.scenes = new Set(itemToEdit.scenes || []);
       state.editor.seasons = new Set(itemToEdit.seasons || []);
+      state.editor.seasonsTouchedByUser = true;
 
       dom.editorSubmitBtn.textContent = "保存修改";
       if (dom.editorImportBox) dom.editorImportBox.classList.add("is-hidden");
@@ -4044,11 +4198,13 @@
         state.editor.cuisine = presetCat;
         const catMeta = DISH_CATEGORY_MAP[presetCat];
         state.editor.scenes = new Set(catMeta ? catMeta.defaultScenes : ["一人食"]);
-        state.editor.seasons = new Set(presetCat === "水果" ? [getCurrentSeasonKey()] : []);
+        state.editor.seasons = new Set();
+        state.editor.seasonsTouchedByUser = false;
       } else {
         state.editor.cuisine = SHOP_CUISINES[0].name;
         state.editor.scenes = new Set(["午餐", "堂食"]);
         state.editor.seasons = new Set();
+        state.editor.seasonsTouchedByUser = false;
       }
 
       dom.editorSubmitBtn.textContent = "保存收藏";
@@ -4164,16 +4320,28 @@
         return;
       }
 
-      const createdItems = names.map((itemName, idx) => ({
-        id: generateId(),
-        ...basePayload,
-        name: itemName,
-        visitCount: shouldAutoCheckIn ? 1 : 0,
-        lastEatenAt: shouldAutoCheckIn ? todayStr : null,
-        isSample: false,
-        createdAt: now + idx,
-        updatedAt: now + idx
-      }));
+      const createdItems = names.map((itemName, idx) => {
+        // 批量添加时：若用户未手动覆盖季节，则按每条名称逐项自动识别各自真实时令
+        const resolvedSeasons = state.editor.seasonsTouchedByUser
+          ? Array.from(state.editor.seasons)
+          : names.length > 1
+            ? inferSeasonsFromText(itemName, "dish", basePayload.cuisine)
+            : Array.from(state.editor.seasons).length > 0
+              ? Array.from(state.editor.seasons)
+              : inferSeasonsFromText(itemName, "dish", basePayload.cuisine);
+
+        return {
+          id: generateId(),
+          ...basePayload,
+          seasons: resolvedSeasons,
+          name: itemName,
+          visitCount: shouldAutoCheckIn ? 1 : 0,
+          lastEatenAt: shouldAutoCheckIn ? todayStr : null,
+          isSample: false,
+          createdAt: now + idx,
+          updatedAt: now + idx
+        };
+      });
 
       for (let i = createdItems.length - 1; i >= 0; i -= 1) {
         store.items.unshift(createdItems[i]);
@@ -5115,6 +5283,7 @@
       if (dom.fieldName.value.trim()) {
         dom.fieldNameError.classList.add("is-hidden");
       }
+      autoSyncEditorSeasonsFromInputs();
       renderEditorBatchPreview();
     });
 
@@ -5164,16 +5333,26 @@
         const btn = e.target.closest("[data-editor-season]");
         if (!btn) return;
         const season = btn.dataset.editorSeason;
+        state.editor.seasonsTouchedByUser = true;
         if (state.editor.seasons.has(season)) {
           state.editor.seasons.delete(season);
         } else {
           state.editor.seasons.add(season);
         }
         renderEditorSeasons();
+        renderEditorBatchPreview();
       });
     }
 
-    dom.fieldDishes.addEventListener("input", renderDishesPreview);
+    dom.fieldDishes.addEventListener("input", () => {
+      renderDishesPreview();
+      autoSyncEditorSeasonsFromInputs();
+    });
+    dom.fieldNote.addEventListener("input", () => {
+      if (state.editor.entryType !== "dish") {
+        autoSyncEditorSeasonsFromInputs();
+      }
+    });
     dom.foodForm.addEventListener("submit", handleFormSubmit);
 
     // 数据备份弹窗交互

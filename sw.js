@@ -2,13 +2,13 @@
  * 食单 PWA 离线缓存 Service Worker
  * 策略：同源静态资源采用「网络优先（强制 ETag 校验）+ 离线缓存回退」，有网秒拿新版，断网离线可用
  */
-const CACHE_NAME = "food-guide-pwa-v8";
+const CACHE_NAME = "food-guide-pwa-v9";
 
 const PRECACHE_ASSETS = [
   "./",
   "./index.html",
-  "./styles.css?v=8",
-  "./app.js?v=8",
+  "./styles.css?v=9",
+  "./app.js?v=9",
   "./manifest.json",
   "./icons/apple-touch-icon-180.png",
   "./icons/icon-192.png",

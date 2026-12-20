@@ -972,6 +972,18 @@ textarea:focus {
   border: 1px solid var(--border);
 }
 
+.season-auto-hint {
+  color: #256845;
+  font-weight: 600;
+}
+
+.dish-pill-season {
+  margin-left: 3px;
+  font-size: 10.5px;
+  color: #256845;
+  font-weight: 600;
+}
+
 /* 待抽态 & 空候选态 */
 .slot-idle,
 .slot-empty {
