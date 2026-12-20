@@ -12,7 +12,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon-180.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
-  <link rel="stylesheet" href="styles.css?v=7" />
+  <link rel="stylesheet" href="styles.css?v=8" />
 </head>
 <body>
   <div class="app-shell">
@@ -163,11 +163,18 @@
             </div>
 
             <div class="filter-row filter-row-toggle">
-              <label class="switch-control">
-                <input type="checkbox" id="picker-avoid-recent" checked />
-                <span class="switch-track" aria-hidden="true"></span>
-                <span class="switch-text">避开近 3 天吃过的</span>
-              </label>
+              <div class="toggle-group">
+                <label class="switch-control">
+                  <input type="checkbox" id="picker-avoid-recent" checked />
+                  <span class="switch-track" aria-hidden="true"></span>
+                  <span class="switch-text">避开近 3 天吃过的</span>
+                </label>
+                <label class="switch-control">
+                  <input type="checkbox" id="picker-only-season" checked />
+                  <span class="switch-track" aria-hidden="true"></span>
+                  <span class="switch-text" id="picker-season-switch-text">只看当季应季</span>
+                </label>
+              </div>
               <span class="filter-hint-muted">避雷项已自动排除</span>
             </div>
           </div>
@@ -176,6 +183,9 @@
           <div class="slot-stage" id="slot-stage" aria-live="polite">
             <!-- 动态渲染：待抽态 / 滚动态 / 揭晓结果态 / 空候选态 -->
           </div>
+
+          <!-- 时令应季推荐栏目（按当前月份自动推荐应季水果与菜品，可切换预览四季） -->
+          <section class="seasonal-card" id="seasonal-spotlight" aria-label="当季时令推荐"></section>
         </div>
       </section>
 
@@ -450,6 +460,12 @@
           <div class="chip-wrap" id="field-scenes-wrap" role="group" aria-label="选择适用场景"></div>
         </div>
 
+        <!-- 应季时令标签（选填，不选表示四季皆宜） -->
+        <div class="form-group">
+          <span class="form-label">应季时令 <span class="label-note">选填，不选表示四季皆宜</span></span>
+          <div class="chip-wrap" id="field-seasons-wrap" role="group" aria-label="选择应季季节"></div>
+        </div>
+
         <!-- 人均与位置（仅店铺模式） -->
         <div class="form-grid-2 shop-only-field">
           <div class="form-group">
@@ -599,7 +615,7 @@
         <div class="backup-card">
           <div class="backup-card-info">
             <h4>应用版本更新</h4>
-            <p>当前版本：v1.7（拍照菜品图上打标 + 可改文字成图 + 打卡记录相册 + 实时共享）。若界面未更新可一键强制刷新。</p>
+            <p>当前版本：v1.8（四季时令应季水果/菜品推荐 + 拍照图上打标 + 双模式共享）。若界面未更新可一键强制刷新。</p>
           </div>
           <button type="button" class="btn btn-subtle btn-sm" id="force-refresh-btn">强制刷新</button>
         </div>
@@ -776,6 +792,6 @@
 
   <!-- Supabase 官方客户端（用于秒级实时同步，不可用时自动回退原生 fetch） -->
   <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
-  <script defer src="app.js?v=7"></script>
+  <script defer src="app.js?v=8"></script>
 </body>
 </html>

@@ -70,6 +70,49 @@
 
   const SCENES = ["早餐", "午餐", "晚餐", "宵夜", "一人食", "聚餐", "堂食", "外卖"];
 
+  const SEASONS = [
+    { key: "春", label: "春季", icon: "🌸", months: "3–5月", tagline: "春果尝鲜 · 清甜当季" },
+    { key: "夏", label: "夏季", icon: "☀️", months: "6–8月", tagline: "瓜果正甜 · 冰爽解暑" },
+    { key: "秋", label: "秋季", icon: "🍂", months: "9–11月", tagline: "膏肥果甜 · 贴秋膘正当时" },
+    { key: "冬", label: "冬季", icon: "❄️", months: "12–2月", tagline: "冬果正甜 · 暖锅滋补" }
+  ];
+
+  const SEASON_META_MAP = Object.fromEntries(SEASONS.map((s) => [s.key, s]));
+  const VALID_SEASON_KEYS = SEASONS.map((s) => s.key);
+
+  /** 根据本地当前月份获取当下真实季节（3-5春 / 6-8夏 / 9-11秋 / 12-2冬） */
+  function getCurrentSeasonKey() {
+    const month = new Date().getMonth() + 1;
+    if (month >= 3 && month <= 5) return "春";
+    if (month >= 6 && month <= 8) return "夏";
+    if (month >= 9 && month <= 11) return "秋";
+    return "冬";
+  }
+
+  /** 判断条目在目标季节是否可吃（未标季节视为四季皆宜） */
+  function isItemInSeason(item, seasonKey = getCurrentSeasonKey()) {
+    const list = Array.isArray(item && item.seasons) ? item.seasons : [];
+    if (list.length === 0) return true;
+    return list.includes(seasonKey);
+  }
+
+  /** 判断条目是否为目标季节的“当季主打” */
+  function isItemSeasonalHighlight(item, seasonKey = getCurrentSeasonKey()) {
+    const list = Array.isArray(item && item.seasons) ? item.seasons : [];
+    return list.length > 0 && list.includes(seasonKey);
+  }
+
+  /** 渲染卡片或清单上的时令徽章（当季绿色 / 非当季柔和灰） */
+  function renderSeasonBadgeHtml(item, seasonKey = getCurrentSeasonKey()) {
+    const list = Array.isArray(item && item.seasons) ? item.seasons : [];
+    if (list.length === 0) return "";
+    const meta = SEASON_META_MAP[seasonKey] || SEASONS[0];
+    if (list.includes(seasonKey)) {
+      return `<span class="season-badge is-in-season" title="当前${meta.label}正应季">${meta.icon} 当季</span>`;
+    }
+    return `<span class="season-badge is-off-season" title="最佳应季时间：${list.join("/")}季">${escapeHtml(list.join("/"))}季</span>`;
+  }
+
   const STATUS_META = {
     wishlist: { label: "种草", cls: "status-wishlist" },
     favorite: { label: "常去", cls: "status-favorite" },
@@ -413,6 +456,10 @@
       ? Array.from(new Set(raw.scenes.filter((s) => SCENES.includes(s))))
       : [];
 
+    const seasons = Array.isArray(raw.seasons)
+      ? Array.from(new Set(raw.seasons.filter((s) => VALID_SEASON_KEYS.includes(s))))
+      : [];
+
     const dishes = Array.isArray(raw.dishes)
       ? Array.from(new Set(raw.dishes.map((d) => String(d).trim()).filter(Boolean))).slice(0, 12)
       : parseDishesInput(String(raw.dishes ?? ""));
@@ -437,6 +484,7 @@
       name,
       cuisine,
       scenes,
+      seasons,
       budget,
       location: String(raw.location ?? "").trim().slice(0, 40),
       status,
@@ -510,6 +558,8 @@
       budget: "all",
       statusScope: "playable", // playable | favorite | wishlist
       avoidRecent: true,
+      onlyInSeason: true, // 默认避开反季水果/菜品，四季皆宜条目照常参与
+      spotlightSeason: getCurrentSeasonKey(), // 时令推荐栏当前展示的季节（默认真实当季，可切换预览）
       isRolling: false,
       resultId: null, // 当前揭晓卡片对应的条目 ID
       resultCheckedInJustNow: false,
@@ -536,6 +586,7 @@
       rating: 0,
       cuisine: SHOP_CUISINES[0].name,
       scenes: new Set(),
+      seasons: new Set(),
       autoCheckInOnSave: false,
       pendingCheckIn: null // 从拍照打标流程带入的新建打卡元数据
     },
@@ -599,7 +650,10 @@
     pickerBudgetSelect: document.getElementById("picker-budget-select"),
     pickerStatusSelect: document.getElementById("picker-status-select"),
     pickerAvoidRecent: document.getElementById("picker-avoid-recent"),
+    pickerOnlySeason: document.getElementById("picker-only-season"),
+    pickerSeasonSwitchText: document.getElementById("picker-season-switch-text"),
     slotStage: document.getElementById("slot-stage"),
+    seasonalSpotlight: document.getElementById("seasonal-spotlight"),
 
     // 视图二：美食攻略库
     libraryDesc: document.getElementById("library-desc"),
@@ -646,6 +700,7 @@
     ratingTextHint: document.getElementById("rating-text-hint"),
     fieldCuisineGrid: document.getElementById("field-cuisine-grid"),
     fieldScenesWrap: document.getElementById("field-scenes-wrap"),
+    fieldSeasonsWrap: document.getElementById("field-seasons-wrap"),
     fieldBudget: document.getElementById("field-budget"),
     fieldLocation: document.getElementById("field-location"),
     fieldDishes: document.getElementById("field-dishes"),
@@ -803,6 +858,7 @@
         name: item.name,
         cuisine: item.cuisine,
         scenes: Array.isArray(item.scenes) ? item.scenes : [],
+        seasons: Array.isArray(item.seasons) ? item.seasons : [],
         budget: item.budget ?? null,
         location: item.location || "",
         status: item.status,
@@ -828,6 +884,7 @@
         name: row.name,
         cuisine: row.cuisine,
         scenes: row.scenes,
+        seasons: row.seasons,
         budget: row.budget,
         location: row.location,
         status: row.status,
@@ -1364,9 +1421,10 @@
     };
   }
 
-  /** 根据当前筛选条件计算候选池（始终排除避雷项，并严格按抽签池隔离） */
-  function getPickerCandidates(overrideIgnoreRecent = false) {
-    const { mode, scenes, cuisine, budget, statusScope, avoidRecent } = state.picker;
+  /** 根据当前筛选条件计算候选池（始终排除避雷项，并严格按抽签池与应季开关过滤） */
+  function getPickerCandidates(overrideIgnoreRecent = false, overrideIgnoreSeason = false) {
+    const { mode, scenes, cuisine, budget, statusScope, avoidRecent, onlyInSeason } = state.picker;
+    const currentSeason = getCurrentSeasonKey();
     return store.items.filter((item) => {
       if (!matchesPickerMode(item, mode)) return false;
       // 避雷项天然不参与「今日吃什么」
@@ -1379,6 +1437,10 @@
       if (scenes.size > 0) {
         const hit = item.scenes.some((s) => scenes.has(s));
         if (!hit) return false;
+      }
+
+      if (onlyInSeason && !overrideIgnoreSeason && !isItemInSeason(item, currentSeason)) {
+        return false;
       }
 
       if (avoidRecent && !overrideIgnoreRecent && isEatenRecently(item.lastEatenAt, 3)) {
@@ -1495,18 +1557,30 @@
 
     const mode = state.picker.mode;
     const copy = getPickerModeCopy(mode);
+    const currentSeason = getCurrentSeasonKey();
+    const seasonMeta = SEASON_META_MAP[currentSeason] || SEASONS[0];
     const candidates = getPickerCandidates();
-    const candidatesIgnoringRecent = getPickerCandidates(true);
+    const candidatesIgnoringRecent = getPickerCandidates(true, false);
+    const candidatesIgnoringSeason = getPickerCandidates(false, true);
     const hiddenByRecentCount = Math.max(0, candidatesIgnoringRecent.length - candidates.length);
+    const hiddenBySeasonCount = Math.max(0, candidatesIgnoringSeason.length - candidates.length);
     const playableTotal = store.items.filter((i) => matchesPickerMode(i, mode) && i.status !== "avoid").length;
 
     // 更新顶部候选统计文案
     if (playableTotal === 0) {
       dom.pickerPoolSummary.textContent = `当前池子里还没有${copy.noun}，先点击右下角添一笔吧`;
-    } else if (hiddenByRecentCount > 0) {
-      dom.pickerPoolSummary.textContent = `当前条件匹配 ${candidates.length} ${copy.unit}${copy.noun}（已避开近 3 天吃过的 ${hiddenByRecentCount} ${copy.unit}）`;
     } else {
-      dom.pickerPoolSummary.textContent = `当前条件匹配 ${candidates.length} ${copy.unit}可选${copy.noun}`;
+      const notes = [];
+      if (hiddenBySeasonCount > 0) {
+        notes.push(`已按${seasonMeta.icon}${seasonMeta.label}滤除反季 ${hiddenBySeasonCount} ${copy.unit}`);
+      }
+      if (hiddenByRecentCount > 0) {
+        notes.push(`避开近 3 天吃过 ${hiddenByRecentCount} ${copy.unit}`);
+      }
+      dom.pickerPoolSummary.textContent =
+        notes.length > 0
+          ? `当前条件匹配 ${candidates.length} ${copy.unit}${copy.noun}（${notes.join(" · ")}）`
+          : `当前条件匹配 ${candidates.length} ${copy.unit}可选${copy.noun}`;
     }
 
     // 控制重置筛选按钮显示
@@ -1585,6 +1659,7 @@
               <div class="result-title-line">
                 <h3 class="result-name">${escapeHtml(activeResult.name)}</h3>
                 <span class="status-badge ${statusInfo.cls}">${statusLabel}</span>
+                ${renderSeasonBadgeHtml(activeResult, currentSeason)}
               </div>
               <div class="meta-inline-row">
                 ${renderStarsHtml(activeResult.rating)}
@@ -1625,6 +1700,10 @@
         emptyTitle = `你的${copy.noun}池还是空的`;
         emptySub = `先记下几个爱吃的${copy.noun}，就能在这里交给命运随机揭晓。`;
         extraActionHtml = `<button type="button" class="btn btn-primary" id="slot-add-first-btn">${copy.addFirst}</button>`;
+      } else if (hiddenBySeasonCount > 0) {
+        emptyTitle = `符合条件的 ${hiddenBySeasonCount} ${copy.unit}目前不在${seasonMeta.label}应季期`;
+        emptySub = "想吃反季水果或菜品的话，可以临时关闭「只看当季应季」开关。";
+        extraActionHtml = `<button type="button" class="btn btn-primary" id="slot-include-offseason-btn">包含反季${copy.noun}</button>`;
       } else if (hiddenByRecentCount > 0) {
         emptyTitle = `符合条件的 ${hiddenByRecentCount} ${copy.unit}最近 3 天都吃过啦`;
         emptySub = "想重温的话，可以临时关闭「避开近 3 天吃过的」开关。";
@@ -1663,6 +1742,158 @@
         </button>
       </div>
     `;
+  }
+
+  /** 渲染「今日吃什么」下方的时令应季推荐栏目（按当前月份自动聚焦应季水果与菜品，支持四季切换预览） */
+  function renderSeasonalSpotlight() {
+    if (!dom.seasonalSpotlight) return;
+
+    const currentSeason = getCurrentSeasonKey();
+    const viewSeason = SEASON_META_MAP[state.picker.spotlightSeason] ? state.picker.spotlightSeason : currentSeason;
+    const meta = SEASON_META_MAP[viewSeason] || SEASONS[0];
+    const isRealNow = viewSeason === currentSeason;
+    const monthNum = new Date().getMonth() + 1;
+
+    const playable = store.items.filter((i) => i.status !== "avoid");
+    const seasonalFruits = playable.filter((i) => i.entryType === "dish" && i.cuisine === "水果" && isItemSeasonalHighlight(i, viewSeason));
+    const seasonalDishes = playable.filter(
+      (i) =>
+        isItemSeasonalHighlight(i, viewSeason) &&
+        !(i.entryType === "dish" && i.cuisine === "水果")
+    );
+
+    const switcherHtml = SEASONS.map((s) => {
+      const activeCls = s.key === viewSeason ? "is-active" : "";
+      const currentCls = s.key === currentSeason ? "is-current" : "";
+      return `
+        <button
+          type="button"
+          class="season-tab-btn ${activeCls} ${currentCls}"
+          data-spotlight-season="${s.key}"
+          aria-pressed="${s.key === viewSeason}"
+          title="${s.label}（${s.months}）${s.key === currentSeason ? " · 当前季节" : ""}"
+        >${s.icon} ${s.key}</button>
+      `;
+    }).join("");
+
+    const fruitPillsHtml =
+      seasonalFruits.length > 0
+        ? seasonalFruits
+            .map(
+              (item) => `
+              <button type="button" class="seasonal-pill is-fruit" data-seasonal-pick="${escapeHtml(item.id)}" title="点击选中「${escapeHtml(item.name)}」查看或一键打卡">
+                <span>🍓</span>
+                <span>${escapeHtml(item.name)}</span>
+              </button>
+            `
+            )
+            .join("")
+        : `<p class="seasonal-empty">暂未标注${meta.label}应季水果，可在编辑水果时勾选「${meta.label}」</p>`;
+
+    const dishPillsHtml =
+      seasonalDishes.length > 0
+        ? seasonalDishes
+            .map((item) => {
+              const icon = CUISINE_ICON_MAP[item.cuisine] || "🍲";
+              const sub = item.entryType === "shop" ? "好店" : item.cuisine.replace(/硬菜|下饭/g, "");
+              return `
+                <button type="button" class="seasonal-pill" data-seasonal-pick="${escapeHtml(item.id)}" title="点击选中「${escapeHtml(item.name)}」查看或一键打卡">
+                  <span>${icon}</span>
+                  <span>${escapeHtml(item.name)}</span>
+                  <span class="seasonal-pill-sub">${escapeHtml(sub)}</span>
+                </button>
+              `;
+            })
+            .join("")
+        : `<p class="seasonal-empty">暂未标注${meta.label}特色菜品，日常家常菜四季皆宜</p>`;
+
+    const titleCopy = isRealNow ? `${monthNum} 月${meta.label}时令推荐` : `${meta.label}时令预览（${meta.months}）`;
+    const nowTagHtml = isRealNow ? '<span class="seasonal-now-tag">当前正鲜</span>' : "";
+
+    dom.seasonalSpotlight.innerHTML = `
+      <div class="seasonal-head">
+        <div class="seasonal-title-wrap">
+          <span class="seasonal-emblem" aria-hidden="true">${meta.icon}</span>
+          <div>
+            <h3 class="seasonal-title">${escapeHtml(titleCopy)}${nowTagHtml}</h3>
+            <p class="seasonal-sub">${escapeHtml(meta.tagline)} · 点任意一项可直接查看并打卡</p>
+          </div>
+        </div>
+        <div class="seasonal-switcher" role="group" aria-label="切换查看四季应季推荐">${switcherHtml}</div>
+      </div>
+
+      <div class="seasonal-rows">
+        <div class="seasonal-row">
+          <div class="seasonal-row-head">
+            <span class="seasonal-row-label">🍓 ${meta.label}应季水果 <span class="seasonal-row-count">${seasonalFruits.length} 种</span></span>
+            ${
+              seasonalFruits.length > 0
+                ? `<button type="button" class="seasonal-roll-btn" data-seasonal-roll="fruit">🎲 抽一个应季水果</button>`
+                : ""
+            }
+          </div>
+          <div class="seasonal-pills">${fruitPillsHtml}</div>
+        </div>
+
+        <div class="seasonal-row">
+          <div class="seasonal-row-head">
+            <span class="seasonal-row-label">🍲 ${meta.label}应季菜品与好味 <span class="seasonal-row-count">${seasonalDishes.length} 项</span></span>
+            ${
+              seasonalDishes.length > 0
+                ? `<button type="button" class="seasonal-roll-btn" data-seasonal-roll="dish">🎲 抽一道应季好味</button>`
+                : ""
+            }
+          </div>
+          <div class="seasonal-pills">${dishPillsHtml}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  /** 从时令推荐栏随机抽取指定季节的应季水果或菜品并在上方舞台揭晓 */
+  function rollFromSeasonalSpotlight(kind) {
+    const currentSeason = getCurrentSeasonKey();
+    const viewSeason = SEASON_META_MAP[state.picker.spotlightSeason] ? state.picker.spotlightSeason : currentSeason;
+    const meta = SEASON_META_MAP[viewSeason] || SEASONS[0];
+    const playable = store.items.filter((i) => i.status !== "avoid");
+
+    const pool =
+      kind === "fruit"
+        ? playable.filter((i) => i.entryType === "dish" && i.cuisine === "水果" && isItemSeasonalHighlight(i, viewSeason))
+        : playable.filter((i) => isItemSeasonalHighlight(i, viewSeason) && !(i.entryType === "dish" && i.cuisine === "水果"));
+
+    if (pool.length === 0) {
+      showToast(`${meta.label}暂时没有可抽选的应季条目`);
+      return;
+    }
+
+    const picked = pool[Math.floor(Math.random() * pool.length)];
+    focusItemOnPickerStage(picked, viewSeason !== currentSeason ? `已为你预览${meta.label}应季推荐「${picked.name}」` : "");
+  }
+
+  /** 将某个推荐条目直接展示到「今日吃什么」舞台，方便立刻查看与打卡 */
+  function focusItemOnPickerStage(item, customToast = "") {
+    if (!item) return;
+    cancelSlotRoll();
+    if (item.entryType === "dish") {
+      state.picker.mode = DISH_TREAT_CATEGORY_SET.has(item.cuisine) ? "dish_treat" : "dish_meal";
+    } else {
+      state.picker.mode = "shop";
+    }
+    state.picker.cuisine = "all";
+    state.picker.scenes.clear();
+    state.picker.budget = "all";
+    state.picker.resultId = item.id;
+    state.picker.resultCheckedInJustNow = false;
+    renderCounts();
+    renderPickerFilterControls();
+    renderSlotStage();
+    if (dom.slotStage) {
+      dom.slotStage.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+    if (customToast) {
+      showToast(customToast);
+    }
   }
 
   /* ========================================================================
@@ -1914,10 +2145,18 @@
       grouped.get(cat).push(item);
     });
 
+    const currentSeason = getCurrentSeasonKey();
     const groupsHtml = [];
     for (const cat of DISH_CATEGORIES) {
-      const groupItems = grouped.get(cat.name) || [];
-      if (groupItems.length === 0) continue;
+      const rawGroupItems = grouped.get(cat.name) || [];
+      if (rawGroupItems.length === 0) continue;
+
+      // 当季应季水果与菜品自动排在前面，反季条目靠后，方便一眼挑选
+      const groupItems = [...rawGroupItems].sort((a, b) => {
+        const aScore = isItemSeasonalHighlight(a, currentSeason) ? 2 : isItemInSeason(a, currentSeason) ? 1 : 0;
+        const bScore = isItemSeasonalHighlight(b, currentSeason) ? 2 : isItemInSeason(b, currentSeason) ? 1 : 0;
+        return bScore - aScore;
+      });
 
       const playableCount = groupItems.filter((i) => i.status !== "avoid").length;
       const chipsHtml = groupItems
@@ -1934,6 +2173,7 @@
               : item.status === "avoid"
                 ? '<span class="dish-chip-status-dot is-avoid" title="避雷"></span>'
                 : "";
+          const seasonBadgeHtml = renderSeasonBadgeHtml(item, currentSeason);
           const visitsHtml =
             item.visitCount > 0 ? `<span class="dish-chip-meta" title="已吃过 ${item.visitCount} 次">×${item.visitCount}</span>` : "";
           const checkBtnHtml =
@@ -1947,6 +2187,7 @@
               <button type="button" class="dish-chip-main" data-card-edit="${escapeHtml(item.id)}">
                 ${statusDotHtml}
                 <span class="dish-chip-name">${escapeHtml(item.name)}</span>
+                ${seasonBadgeHtml}
                 ${visitsHtml}
               </button>
               <div class="dish-chip-ops">
@@ -2090,7 +2331,10 @@
               <div class="card-title-wrap">
                 <div class="card-title-top">
                   <h3 class="card-name">${escapeHtml(item.name)}${sampleTag}</h3>
-                  <span class="status-badge ${statusInfo.cls}">${statusInfo.label}</span>
+                  <div style="display:inline-flex;align-items:center;gap:5px;flex-shrink:0;">
+                    ${renderSeasonBadgeHtml(item)}
+                    <span class="status-badge ${statusInfo.cls}">${statusInfo.label}</span>
+                  </div>
                 </div>
                 <div class="meta-inline-row">
                   ${renderStarsHtml(item.rating)}
@@ -2234,6 +2478,14 @@
     dom.fieldScenesWrap.innerHTML = SCENES.map((scene) => {
       const active = state.editor.scenes.has(scene) ? "is-active" : "";
       return `<button type="button" class="chip-btn ${active}" data-editor-scene="${escapeHtml(scene)}" aria-pressed="${state.editor.scenes.has(scene)}">${escapeHtml(scene)}</button>`;
+    }).join("");
+  }
+
+  function renderEditorSeasons() {
+    if (!dom.fieldSeasonsWrap) return;
+    dom.fieldSeasonsWrap.innerHTML = SEASONS.map((s) => {
+      const active = state.editor.seasons.has(s.key) ? "is-active" : "";
+      return `<button type="button" class="chip-btn ${active}" data-editor-season="${s.key}" aria-pressed="${state.editor.seasons.has(s.key)}">${s.icon} ${s.label}（${s.months}）</button>`;
     }).join("");
   }
 
@@ -2396,6 +2648,7 @@
     renderEditorStatusButtons();
     renderEditorStars();
     renderEditorScenes();
+    renderEditorSeasons();
     renderDishesPreview();
 
     const platformTag = d.sourcePlatform ? `「${d.sourcePlatform}」` : "";
@@ -3759,6 +4012,7 @@
       state.editor.rating = itemToEdit.rating || 0;
       state.editor.cuisine = itemToEdit.cuisine || (state.editor.entryType === "dish" ? DISH_CATEGORIES[0].name : SHOP_CUISINES[0].name);
       state.editor.scenes = new Set(itemToEdit.scenes || []);
+      state.editor.seasons = new Set(itemToEdit.seasons || []);
 
       dom.editorSubmitBtn.textContent = "保存修改";
       if (dom.editorImportBox) dom.editorImportBox.classList.add("is-hidden");
@@ -3790,9 +4044,11 @@
         state.editor.cuisine = presetCat;
         const catMeta = DISH_CATEGORY_MAP[presetCat];
         state.editor.scenes = new Set(catMeta ? catMeta.defaultScenes : ["一人食"]);
+        state.editor.seasons = new Set(presetCat === "水果" ? [getCurrentSeasonKey()] : []);
       } else {
         state.editor.cuisine = SHOP_CUISINES[0].name;
         state.editor.scenes = new Set(["午餐", "堂食"]);
+        state.editor.seasons = new Set();
       }
 
       dom.editorSubmitBtn.textContent = "保存收藏";
@@ -3812,6 +4068,7 @@
     renderEditorStatusButtons();
     renderEditorStars();
     renderEditorScenes();
+    renderEditorSeasons();
     renderDishesPreview();
     renderEditorPhotoPreview();
 
@@ -3861,6 +4118,7 @@
       entryType: isDish ? "dish" : "shop",
       cuisine: isDish ? mapToDishCategory(state.editor.cuisine) : mapToShopCuisine(state.editor.cuisine),
       scenes: Array.from(state.editor.scenes),
+      seasons: Array.from(state.editor.seasons),
       budget,
       location: isDish ? "" : dom.fieldLocation.value.trim().slice(0, 40),
       status: state.editor.status,
@@ -4286,6 +4544,13 @@
     dom.pickerBudgetSelect.value = state.picker.budget;
     dom.pickerStatusSelect.value = state.picker.statusScope;
     dom.pickerAvoidRecent.checked = state.picker.avoidRecent;
+    if (dom.pickerOnlySeason) {
+      dom.pickerOnlySeason.checked = state.picker.onlyInSeason;
+    }
+    if (dom.pickerSeasonSwitchText) {
+      const meta = SEASON_META_MAP[getCurrentSeasonKey()] || SEASONS[0];
+      dom.pickerSeasonSwitchText.textContent = `只看${meta.icon}${meta.label}应季`;
+    }
   }
 
   function renderCounts() {
@@ -4311,6 +4576,7 @@
     renderCounts();
     renderPickerFilterControls();
     renderSlotStage();
+    renderSeasonalSpotlight();
     renderLibrary();
     renderCheckins();
   }
@@ -4402,6 +4668,42 @@
       onPickerFilterChange();
     });
 
+    if (dom.pickerOnlySeason) {
+      dom.pickerOnlySeason.addEventListener("change", (e) => {
+        state.picker.onlyInSeason = e.target.checked;
+        onPickerFilterChange();
+      });
+    }
+
+    // 时令应季推荐栏目交互（切换四季预览、点击应季胶囊直达揭晓、一键抽应季水果/菜品）
+    if (dom.seasonalSpotlight) {
+      dom.seasonalSpotlight.addEventListener("click", (e) => {
+        const seasonBtn = e.target.closest("[data-spotlight-season]");
+        if (seasonBtn) {
+          const nextSeason = seasonBtn.dataset.spotlightSeason;
+          if (SEASON_META_MAP[nextSeason]) {
+            state.picker.spotlightSeason = nextSeason;
+            renderSeasonalSpotlight();
+          }
+          return;
+        }
+
+        const rollBtn = e.target.closest("[data-seasonal-roll]");
+        if (rollBtn) {
+          rollFromSeasonalSpotlight(rollBtn.dataset.seasonalRoll);
+          return;
+        }
+
+        const pickBtn = e.target.closest("[data-seasonal-pick]");
+        if (pickBtn) {
+          const target = store.items.find((i) => i.id === pickBtn.dataset.seasonalPick);
+          if (target) {
+            focusItemOnPickerStage(target);
+          }
+        }
+      });
+    }
+
     dom.pickerResetBtn.addEventListener("click", resetPickerFilters);
 
     // 老虎机舞台事件委托
@@ -4421,6 +4723,12 @@
       if (editBtn) {
         const target = store.items.find((i) => i.id === editBtn.dataset.pickerEdit);
         if (target) openEditorModal(target);
+        return;
+      }
+
+      if (e.target.closest("#slot-include-offseason-btn")) {
+        state.picker.onlyInSeason = false;
+        onPickerFilterChange();
         return;
       }
 
@@ -4850,6 +5158,20 @@
       }
       renderEditorScenes();
     });
+
+    if (dom.fieldSeasonsWrap) {
+      dom.fieldSeasonsWrap.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-editor-season]");
+        if (!btn) return;
+        const season = btn.dataset.editorSeason;
+        if (state.editor.seasons.has(season)) {
+          state.editor.seasons.delete(season);
+        } else {
+          state.editor.seasons.add(season);
+        }
+        renderEditorSeasons();
+      });
+    }
 
     dom.fieldDishes.addEventListener("input", renderDishesPreview);
     dom.foodForm.addEventListener("submit", handleFormSubmit);

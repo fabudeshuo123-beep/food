@@ -206,6 +206,7 @@ button {
   font-weight: 500;
   color: var(--text-secondary);
   white-space: nowrap;
+  width: max-content;
   flex-shrink: 0;
   transition: background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
 }
@@ -650,6 +651,13 @@ textarea:focus {
   flex-wrap: wrap;
 }
 
+.toggle-group {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
 /* 优雅的自定义开关 */
 .switch-control {
   display: inline-flex;
@@ -719,6 +727,249 @@ textarea:focus {
   display: flex;
   flex-direction: column;
   justify-content: center;
+}
+
+/* ==========================================================================
+   时令应季推荐栏目（四季水果 & 应季菜品智能推荐）
+   ========================================================================== */
+.seasonal-card {
+  background: linear-gradient(180deg, #FFFDF9 0%, #FFFFFF 100%);
+  border: 1px solid #EDE1D1;
+  border-radius: var(--radius-lg);
+  padding: 18px 20px;
+  box-shadow: var(--shadow-xs);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.seasonal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.seasonal-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.seasonal-emblem {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 19px;
+  flex-shrink: 0;
+}
+
+.seasonal-title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.seasonal-sub {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.seasonal-now-tag {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: #EAF5EE;
+  color: #256845;
+  border: 1px solid #CDE8D6;
+}
+
+.seasonal-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  background: var(--bg-subtle);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+}
+
+.season-tab-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.season-tab-btn:hover {
+  color: var(--text-primary);
+}
+
+.season-tab-btn.is-active {
+  background: var(--bg-surface);
+  color: var(--accent);
+  font-weight: 700;
+  box-shadow: var(--shadow-xs);
+}
+
+.season-tab-btn.is-current::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #2C8A58;
+  display: inline-block;
+  margin-left: 1px;
+}
+
+.seasonal-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.seasonal-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.seasonal-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.seasonal-row-label {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.seasonal-row-count {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--bg-subtle);
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-variant-numeric: tabular-nums;
+}
+
+.seasonal-roll-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  transition: background-color 0.14s ease;
+}
+
+.seasonal-roll-btn:hover {
+  background: #FAE2D0;
+}
+
+.seasonal-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.seasonal-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-page);
+  border: 1px solid var(--border);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  white-space: nowrap;
+  width: max-content;
+  flex-shrink: 0;
+  transition: all 0.14s ease;
+}
+
+.seasonal-pill:hover {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: #8A4013;
+  transform: translateY(-1px);
+}
+
+.seasonal-pill.is-fruit {
+  background: #FFFBF6;
+  border-color: #F0DEC8;
+}
+
+.seasonal-pill-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.seasonal-empty {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+/* 卡片与清单墙上的精致“当季 / 时令”徽章 */
+.season-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  width: max-content;
+  flex-shrink: 0;
+}
+
+.season-badge.is-in-season {
+  background: #EAF5EE;
+  color: #256845;
+  border: 1px solid #CDE8D6;
+}
+
+.season-badge.is-off-season {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
 }
 
 /* 待抽态 & 空候选态 */
@@ -3031,6 +3282,44 @@ textarea:focus {
   .slot-stage {
     padding: 20px 16px;
     min-height: 224px;
+  }
+
+  .toggle-group {
+    gap: 10px 14px;
+  }
+
+  .seasonal-card {
+    padding: 14px 14px;
+    gap: 12px;
+  }
+
+  .seasonal-switcher {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .season-tab-btn {
+    justify-content: center;
+    padding: 5px 4px;
+  }
+
+  .seasonal-pills {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 3px;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .seasonal-pills::-webkit-scrollbar {
+    display: none;
+  }
+
+  .seasonal-pill {
+    flex-shrink: 0;
+    padding: 6px 10px;
+    font-size: 12.5px;
   }
 
   .result-name {
